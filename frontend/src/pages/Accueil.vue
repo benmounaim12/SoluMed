@@ -16,7 +16,7 @@ const loues = computed(() => (engins.value || []).filter((e) => e.statut === 'lo
 
 // Grandes tuiles d'action, selon les droits
 const TUILES = [
-  { icone: 'voyages', couleur: '#EA580C', titre: 'Nouveau voyage', sous: 'Bon de livraison de tout-venant', to: '/voyages', droit: ['voyages', 'creer'] },
+  { icone: 'voyages', couleur: '#111111', titre: 'Nouveau voyage', sous: 'Bon de livraison de tout-venant', to: '/voyages', droit: ['voyages', 'creer'] },
   { icone: 'facture', couleur: '#7C3AED', titre: 'Facture mensuelle', sous: 'Voyages du mois d\'un client', to: '/voyages', droit: ['voyages', 'valider'] },
   { icone: 'locations', couleur: '#2563EB', titre: 'Louer un engin', sous: 'Contrat, caution, sortie', to: '/locations/nouveau', droit: ['location', 'creer'] },
   { icone: 'reglements', couleur: '#16A34A', titre: 'Encaisser', sous: 'Chèque, LCN, virement, espèces', to: '/reglements', droit: ['reglements', 'creer'] },
@@ -40,7 +40,7 @@ const salut = heure < 18 ? 'Bonjour' : 'Bonsoir';
         <router-link v-if="can('voyages', 'creer')" to="/voyages" class="hero-cta"><Icone nom="voyages" :taille="22" /> Saisir les voyages</router-link>
       </div>
       <div class="hero-kpis">
-        <div v-if="rv" class="hero-kpi"><div class="k-lbl"><span class="k-ic" style="background:#EA580C"><Icone nom="voyages" :taille="15" /></span>Voyages aujourd'hui</div>
+        <div v-if="rv" class="hero-kpi"><div class="k-lbl"><span class="k-ic" style="background:#111111"><Icone nom="voyages" :taille="15" /></span>Voyages aujourd'hui</div>
           <div class="k-val">{{ rv.jour }}</div><div class="k-sub">{{ rv.mois }} ce mois · {{ fmt(rv.ca_mois) }} Dhs HT</div></div>
         <div v-if="rv" class="hero-kpi"><div class="k-lbl"><span class="k-ic" style="background:#7C3AED"><Icone nom="facture" :taille="15" /></span>Voyages à facturer</div>
           <div class="k-val">{{ rv.a_facturer }}</div><div class="k-sub">{{ fmt(rv.a_facturer_ht) }} Dhs HT</div></div>
@@ -61,7 +61,7 @@ const salut = heure < 18 ? 'Bonjour' : 'Bonsoir';
 
     <div class="accueil-grille">
       <section v-if="vj" class="bloc">
-        <h2 class="bloc-titre"><span class="bloc-ic" style="background:#EA580C"><Icone nom="voyages" :taille="16" /></span>Voyages du jour
+        <h2 class="bloc-titre"><span class="bloc-ic" style="background:#111111"><Icone nom="voyages" :taille="16" /></span>Voyages du jour
           <router-link to="/voyages" class="bloc-lien">Tous</router-link></h2>
         <router-link v-for="v in vj.voyages.slice(0, 8)" :key="v.id" to="/voyages" class="ligne-doc">
           <span class="mono"><b>{{ v.camion_immat || v.numero }}</b></span><span class="sub-note">{{ v.heure ? String(v.heure).slice(0, 5) : '' }} · {{ v.materiau_libelle }}</span>

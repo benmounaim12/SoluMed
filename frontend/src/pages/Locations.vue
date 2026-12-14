@@ -42,7 +42,7 @@ const joursRestants = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(au
       <div class="kpi"><div class="label">Engins loués</div><div class="value">{{ loues }} / {{ engins.length }}</div><div class="sub-note">taux d'occupation {{ engins.length ? Math.round(loues / engins.length * 100) : 0 }} %</div></div>
       <div class="kpi"><div class="label">Disponibles</div><div class="value">{{ dispo }}</div></div>
       <div class="kpi"><div class="label">Retours en retard</div><div class="value" :style="{ color: (contrats || []).some((c) => c.en_retard) ? 'var(--red)' : '' }">{{ (engins || []).filter((e) => e.statut === 'loue' && e.date_retour_prevue && e.date_retour_prevue < aujourdhui).length }}</div></div>
-      <div class="kpi"><div class="label">À l'atelier</div><div class="value">{{ (engins || []).filter((e) => e.statut === 'atelier').length }}</div></div>
+      <div class="kpi"><div class="label">Hors service</div><div class="value">{{ (engins || []).filter((e) => e.statut === 'hors_service').length }}</div></div>
     </div>
     <div class="bascules no-print" role="tablist"><button v-for="[k, l] in ONGLETS" :key="k" type="button" role="tab" class="bascule" :class="{ on: (vue || '') === k }" @click="vue = k || null">{{ l }}</button></div>
     <div class="card" style="padding:12px 16px"><input v-model="rq" :placeholder="tableau ? 'Code, engin, marque, client' : 'N° de contrat, client, engin, chantier'" style="width:100%;padding:9px 12px"></div>
@@ -50,7 +50,7 @@ const joursRestants = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(au
 
     <template v-if="tableau">
       <div class="legende"><span><i style="background:#16A34A"></i>Disponible</span><span><i style="background:#2563EB"></i>Loué</span><span><i style="background:#DC2626"></i>Retour en retard</span>
-        <span><i style="background:#D97706"></i>À l'atelier</span><span><i style="background:#B42318"></i>Hors service</span></div>
+        <span><i style="background:#B42318"></i>Hors service</span></div>
       <div v-if="categories.length > 1" class="bascules" style="margin-top:0">
         <button type="button" class="bascule" :class="{ on: !categorie }" @click="categorie = ''">Toutes les catégories <b>{{ engins.length }}</b></button>
         <button v-for="c in categories" :key="c" type="button" class="bascule" :class="{ on: categorie === c }" @click="categorie = c">{{ c }} <b>{{ engins.filter((e) => e.categorie === c).length }}</b></button>

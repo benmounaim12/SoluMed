@@ -41,7 +41,7 @@ const k = (n) => (Math.abs(n) >= 1000 ? Math.round(n / 1000) + ' k' : Math.round
           <div role="img" :aria-label="'CA mensuel : ' + barres.map((b) => b.l + ' ' + Math.round(b.ca_ht)).join(', ')" style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:8px;align-items:end;height:210px;margin-top:12px">
             <div v-for="b in barres" :key="b.mois" style="display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;height:100%">
               <span class="mono" style="font-size:10.5px;color:var(--ink-soft)">{{ Number(b.ca_ht) ? k(b.ca_ht) : '' }}</span>
-              <div :style="{ height: Math.max(b.h, Number(b.ca_ht) ? 2 : 0) + 'px', background: b.dernier ? '#C2410C' : '#B8C1CC' }" style="width:100%;max-width:38px;border-radius:4px 4px 0 0"></div>
+              <div :style="{ height: Math.max(b.h, Number(b.ca_ht) ? 2 : 0) + 'px', background: b.dernier ? '#111111' : '#B8C1CC' }" style="width:100%;max-width:38px;border-radius:4px 4px 0 0"></div>
               <span style="font-size:11px;color:var(--ink-soft)">{{ b.l }}</span>
             </div>
           </div>

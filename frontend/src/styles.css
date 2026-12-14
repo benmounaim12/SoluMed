@@ -536,3 +536,63 @@ button,input,select,textarea{font-family:inherit;}
 .ec-immat{font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:700;border:1.5px solid #161B22;border-radius:4px;padding:1px 6px;background:#fff;}
 .engin-vignette{width:56px;height:40px;object-fit:cover;border-radius:6px;display:block;background:#E9EDF2;}
 .engin-photo-fiche{width:100%;max-height:300px;object-fit:cover;border-radius:12px;display:block;background:#E9EDF2;}
+
+/* ===================================================================================
+   Charte « Chantier » — Solution Med : jaune engin, noir, bandes de signalisation
+   =================================================================================== */
+:root{
+  --jaune:#FFC20E; --jaune-fonce:#E0A800; --jaune-pale:#FFF4CC; --noir:#111111;
+  --gold-dark:#111111; --gold-light:#FFC20E; --gold-grad:#FFC20E; --amber:#FFC20E; --amber-dim:#FFF4CC;
+  --navy-950:#0B0B0B; --navy-900:#111111; --navy-800:#1C1C1C; --navy-700:#2A2A2A; --paper:#F4F3EF; --hairline:#E2DFD6;
+}
+.strip{background:#0B0B0B;color:#BDBDBD;}
+.strip-dot{background:var(--jaune)!important;}
+.hdr{background:#111;border-bottom:0;position:relative;padding-bottom:22px;}
+.hdr::after{content:"";position:absolute;left:0;right:0;bottom:0;height:8px;background:repeating-linear-gradient(-45deg,var(--jaune) 0 14px,#111 14px 28px);}
+.hdr-name{color:#fff;}
+.hdr-name small{color:var(--jaune);}
+.hdr-big{background:var(--jaune);color:#111;border:2px solid var(--jaune);}
+.hdr-big:hover{background:var(--jaune-fonce);border-color:var(--jaune-fonce);}
+.hdr-big.on{box-shadow:0 0 0 3px #fff inset;}
+.hdr-big-txt small{color:#3A3A3A;opacity:1;}
+.hdr-big-txt small b{color:#B00020!important;}
+.hdr-big.loc{background:transparent;color:var(--jaune);border:2px solid var(--jaune);}
+.hdr-big.loc:hover{background:#1E1E1E;}
+.hdr-big.loc .hdr-big-txt small{color:#E8E8E8;}
+.hdr-big.loc .hdr-big-txt small b{color:#FF8A80!important;}
+.hdr-big.loc.on{box-shadow:0 0 0 3px var(--jaune) inset;}
+.hdr-user{background:#1C1C1C;border-color:#2A2A2A;color:#fff;}
+.hdr-user small{color:#BDBDBD;}
+.hdr-user .avatar{background:var(--jaune);color:#111;}
+.navbar{background:#fff;border-bottom:1px solid var(--hairline);}
+.nav-tab{color:#3A3A3A;}
+.nav-tab.on{border-bottom-color:var(--jaune);border-bottom-width:4px;color:#000;}
+.nav-tab.on svg{color:#000;}
+.page-head h1{color:#111;}
+.page-head h1::after{content:"";display:block;width:54px;height:5px;background:var(--jaune);margin-top:6px;}
+.btn.amber{background:var(--jaune);color:#111;border:1px solid var(--jaune-fonce);font-weight:700;}
+.btn.amber:hover{background:var(--jaune-fonce);}
+.btn.ghost:hover{border-color:#111;}
+.link-btn,.back-link,.bloc-lien{color:#111;text-decoration:underline;text-decoration-color:var(--jaune);text-decoration-thickness:2px;text-underline-offset:2px;}
+.bascule.on{background:#111;border-color:#111;color:var(--jaune);}
+.bascule.on svg{color:var(--jaune);}
+.bascule.on .compteur,.bascule.on b{color:var(--jaune);}
+.info-box,.chip.fg{color:#4A3B00;}
+.hero{background:#111!important;border-bottom:8px solid var(--jaune);}
+.hero-kicker{color:var(--jaune);}
+.hero-cta{background:var(--jaune);color:#111;}
+.hero-cta:hover{background:var(--jaune-fonce);}
+.hero-kpi{border-color:#2A2A2A;}
+.kpi{border-top:4px solid var(--jaune);}
+.card{border-color:var(--hairline);}
+th{background:#FAF8F2;}
+.tuile:hover{border-color:var(--jaune);}
+.perm-table input[type=checkbox]{accent-color:#111;}
+.engin-carte{border-left-width:0;border-top:6px solid #16A34A;}
+.engin-carte.loue{border-top-color:#2563EB;}
+.engin-carte.atelier{border-top-color:#D97706;}
+.engin-carte.hors_service{border-top-color:#B42318;}
+.engin-carte.retard{border-top-color:#DC2626;}
+.ec-immat{background:var(--jaune);border-color:#111;}
+.login-wrap{background:#111;}
+body{background:var(--paper);} .content{background:transparent;}

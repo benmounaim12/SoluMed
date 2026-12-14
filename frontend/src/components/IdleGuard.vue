@@ -37,5 +37,5 @@ onBeforeUnmount(() => { clearInterval(timer); EVENTS.forEach((e) => window.remov
   </div>
 </template>
 <style scoped>
-.idle-warn { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 9999; background: #12171E; color: #fff; border: 1px solid #F26B1D; border-radius: 10px; padding: 12px 18px; box-shadow: 0 8px 30px rgba(0,0,0,.35); display: flex; gap: 14px; align-items: center; font-size: 14px; }
+.idle-warn { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 9999; background: #12171E; color: #fff; border: 1px solid #FFC20E; border-radius: 10px; padding: 12px 18px; box-shadow: 0 8px 30px rgba(0,0,0,.35); display: flex; gap: 14px; align-items: center; font-size: 14px; }
 </style>
