@@ -1,0 +1,42 @@
+# Solution Med — production : application + PostgreSQL, derrière le Caddy du serveur jalili (bloc {$SOLUMED_DOMAIN} de ~/gestion/deploy/Caddyfile.jalili). Aucun port de l'app ni de la base n'est exposé à Internet.
+# Usage : cp deploy/env.production.example .env  (puis remplir)  &&  docker compose -f docker-compose.prod.yml up -d --build
+services:
+  solumed-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gestion
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?à définir dans .env}
+      POSTGRES_DB: gestion
+    volumes:
+      - donnees:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gestion"]
+      interval: 5s
+      retries: 10
+  solumed:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      solumed-db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      TRUST_PROXY: "1"
+      DATABASE_URL: postgres://gestion:${POSTGRES_PASSWORD}@solumed-db:5432/gestion
+      JWT_SECRET: ${JWT_SECRET:?à définir dans .env}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?à définir dans .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?à définir dans .env}
+      ADMIN_NOM: ${ADMIN_NOM:-Gérant}
+      SEED_DEMO: "false"
+    networks:
+      - default
+      - web
+# Réseau partagé avec le Caddy de la gestion (gestion.veridis.ma) : c'est lui qui sert le HTTPS pour cette application.
+# Il doit exister avant le démarrage : démarrer d'abord la gestion (docker compose -f docker-compose.prod.yml up -d dans ~/gestion).
+networks:
+  web:
+    name: ${WEB_NETWORK:-jalili_web}
+    external: true
+volumes:
+  donnees:

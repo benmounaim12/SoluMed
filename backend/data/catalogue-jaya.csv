@@ -1,0 +1,105 @@
+﻿reference;designation;famille;marque;references_oem;prix_achat_ttc;prix_achat_ht;prix_vente_ht;taux_tva;stock
+1R0722;Filtre à air (élément);Filtration;;1R0722;300,0;250,0;325,0;20;4
+1R0746;Filtre à oil;Filtration;;1R0746;360,0;300,0;390,0;20;4
+1R1807;Filtre engin oil;Filtration;;1R1807;140,0;116,67;151,67;20;4
+1R0755;Filtre (Fuel);Filtration;;1R0755;360,0;300,0;390,0;20;4
+126-1817;Hydraulic Filtre;Filtration;;126-1817;710,0;591,67;769,17;20;5
+1R0753;Filtre à fuel;Filtration;;1R0753;140,0;116,67;151,67;20;6
+126-2081;Hydraulic Filtre;Filtration;;126-2081;450,0;375,0;487,5;20;3
+80W-90;Vistony Gear Oil;Huiles et graisses;Vistony;;90,0;75,0;97,5;20;5
+85W-140;Vistony Gear Oil;Huiles et graisses;Vistony;;100,0;83,33;108,33;20;5
+KH7545;Cylinder Kit;Moteur et refroidissement;;;3500,0;2916,67;3791,67;20;6
+4212 (G12+ coolant);MANNOL (Glace/Coolant);Liquides (refroidissement, frein);Mannol;;100,0;83,33;108,33;20;9
+0W-30 (Legend Ester);MANNOL (Oil);Huiles et graisses;Mannol;;400,0;333,33;433,33;20;3
+ATF MDII;HUIL (1L);Huiles et graisses;;;50,0;41,67;54,17;20;7
+S210/10W-40;HUIL (1L);Huiles et graisses;;;60,0;50,0;65,0;20;14
+M435;Filter Fuel;Filtration;;;90,0;75,0;97,5;20;10
+SAE 0W-30;Huile moteur (1L);Huiles et graisses;;;150,0;125,0;162,5;20;16
+DOT 4;Liquide de frein;Liquides (refroidissement, frein);;;40,0;33,33;43,33;20;11
+32/906801-02;Filtre;Filtration;;32/906801-02;370,0;308,33;400,83;20;2
+6I2501/6I2502;Filtre à air principal + Safety CAT;Filtration;;"6I2501; 6I2502";680,0;566,67;736,67;20;2
+6I2503/6I2504;Filtre à air moteur;Filtration;;"6I2503; 6I2504";760,0;633,33;823,33;20;3
+BQ594807/340071/1145;Filtre (1R2299BQ) compatible;Filtration;;"BQ594807; 340071; 1145; 1R2299BQ";120,0;100,0;130,0;20;13
+BQ594212;Filtre compatible;Filtration;;;100,0;83,33;108,33;20;4
+1R0729;Filtre (ITR);Filtration;ITR;1R0729;160,0;133,33;173,33;20;4
+PT66-HD;Filtre Baldwin;Filtration;Baldwin;;240,0;200,0;260,0;20;2
+FH0722;Filtre hydraulique;Filtration;;;0,0;0,0;0,0;20;1
+BQ01678678;Filtre 1R0719BQ;Filtration;;;130,0;108,33;140,83;20;3
+FL1808;Filtre à huile;Filtration;;;320,0;266,67;346,67;20;4
+H70WK02-06812712;Filtre à carburant;Filtration;;;80,0;66,67;86,67;20;19
+0KH406/3496197;Filtre à huile moteur;Filtration;;"0KH406; 3496197";100,0;83,33;108,33;20;27
+ZM125;Filtre à huile;Filtration;;;50,0;41,67;54,17;20;10
+JY-0032;Auto Filtre;Filtration;;;0,0;0,0;0,0;20;8
+FH0719;Filtre hydraulique;Filtration;;;0,0;0,0;0,0;20;4
+FA31;Filtre à huile;Filtration;;;0,0;0,0;0,0;20;10
+G1R0749;Filtre à carburant;Filtration;;;250,0;208,33;270,83;20;8
+AY6586;Filtre à huile;Filtration;;;710,0;591,67;769,17;20;1
+JY-0037;Filtre hydraulique;Filtration;;;300,0;250,0;325,0;20;2
+Z144A;Filtre à huile;Filtration;;;140,0;116,67;151,67;20;8
+Z288;Filtre à huile;Filtration;;;185,0;154,17;200,42;20;10
+M501;Filtre à gasoil;Filtration;;;100,0;83,33;108,33;20;10
+M395;Filtre à gasoil;Filtration;;;160,0;133,33;173,33;20;10
+M323;Filtre à gasoil;Filtration;;;50,0;41,67;54,17;20;10
+ZM139;Filtre à huile;Filtration;;;160,0;133,33;173,33;20;9
+143352-K;Dent de godet (KSP);Pièces d'usure (godets);KSP;;250,0;208,33;270,83;20;4
+143202;Dent de godet (KSP);Pièces d'usure (godets);KSP;;230,0;191,67;249,17;20;4
+531-03209;Adaptateur de dent de godet (JCB);Pièces d'usure (godets);;531-03209;0,0;0,0;0,0;20;2
+32-915801-02;Filtre à air;Filtration;;32-915801-02;350,0;291,67;379,17;20;3
+110-6326/110-6331;Filtre à air;Filtration;;;370,0;308,33;400,83;20;2
+846669/8T7463;Filtre à air;Filtration;;"846669; 8T7463";750,0;625,0;812,5;20;3
+9965;Nettoyant circuit;Nettoyants et entretien;;;40,0;33,33;43,33;20;8
+9906;Nettoyant circuit;Nettoyants et entretien;;;450,0;375,0;487,5;20;2
+JY-0052;Graisse multi-usage;Huiles et graisses;;;20,0;16,67;21,67;20;10
+9995;Nettoyant concentré filtre;Filtration;;;300,0;250,0;325,0;20;1
+9596;Liquide de rinçage filtre;Filtration;;;300,0;250,0;325,0;20;1
+BQ1090055;Filtre compatible;Filtration;;;110,0;91,67;119,17;20;4
+FH3948;Filtre hydraulique;Filtration;;;275,0;229,17;297,92;20;3
+413948;Filtre à huile;Filtration;;;330,0;275,0;357,5;20;3
+FF8229;Filtre à gasoil;Filtration;;;200,0;166,67;216,67;20;4
+2998223;Filtre à carburant;Filtration;;;200,0;166,67;216,67;20;4
+1R-0751;Fuel Filtre (CAT) (BOVOFIL);Filtration;Bovofil;1R-0751;100,0;83,33;108,33;20;6
+32-925915;Fuel Filtre;Filtration;;32-925915;170,0;141,67;184,17;20;4
+91-900;Fuel Filtre (KHP);Filtration;KHP;;100,0;83,33;108,33;20;4
+1R0750;Fuel Filtre (CTP);Filtration;CTP;1R0750;100,0;83,33;108,33;20;4
+137-7249;Hydraulic Filtre;Filtration;;137-7249;1500,0;1250,0;1625,0;20;3
+262-36800;Hélice de ventilateur 20 pales;Moteur et refroidissement;;;510,0;425,0;552,5;20;3
+32-202601-02;Filtre à air sec;Filtration;;32-202601-02;370,0;308,33;400,83;20;2
+7W5317;Filtre à air principal;Filtration;;7W5317;550,0;458,33;595,83;20;1
+612500/612499;Filtre à air principal + Safety CAT;Filtration;;"612500; 612499";680,0;566,67;736,67;20;2
+7Y0606/7Y0603;Filtre à air principal 322BL;Filtration;;"7Y0606; 7Y0603";670,0;558,33;725,83;20;2
+JY-0071;Filtre à air;Filtration;;;760,0;633,33;823,33;20;1
+2229020/2229021;Filtre à air;Filtration;;"2229020; 2229021";520,0;433,33;563,33;20;2
+516670;Hydraulic Oil Filter;Filtration;;;310,0;258,33;335,83;20;2
+FH8670;Hydraulic Filter;Filtration;;;308,0;256,67;333,67;20;3
+AG13;Liquide de refroidissement (1L);Liquides (refroidissement, frein);;;45,0;37,5;48,75;20;23
+Optimal Oil (10W-40);Huile moteur;Huiles et graisses;;;60,0;50,0;65,0;20;20
+320-03119;Joint spi Seal Front ball avant;Joints et étanchéité;;320-03119;290,0;241,67;314,17;20;4
+320-03029;Joint spi arrière;Joints et étanchéité;;320-03029;280,0;233,33;303,33;20;4
+991/00103;Joint d'étanchéité;Joints et étanchéité;;991/00103;180,0;150,0;195,0;20;2
+904/20336;Joint de vérin hydraulique;Joints et étanchéité;;904/20336;130,0;108,33;140,83;20;4
+904/09400;Joint;Joints et étanchéité;;904/09400;130,0;108,33;140,83;20;4
+904/50023;Joint;Joints et étanchéité;;904/50023;90,0;75,0;97,5;20;4
+904/06700;Joint;Joints et étanchéité;;904/06700;60,0;50,0;65,0;20;4
+904/05100;Joint;Joints et étanchéité;;904/05100;100,0;83,33;108,33;20;4
+20/915901;Joint;Joints et étanchéité;;20/915901;120,0;100,0;130,0;20;4
+991/00115;Joint (Gasket);Joints et étanchéité;;991/00115;230,0;191,67;249,17;20;2
+991/00102;Joint (Gasket);Joints et étanchéité;;991/00102;170,0;141,67;184,17;20;2
+991/00110;Joint (Gasket);Joints et étanchéité;;991/00110;180,0;150,0;195,0;20;2
+991/00122;Joint (Gasket);Joints et étanchéité;;991/00122;220,0;183,33;238,33;20;2
+991/00123;Joint (Gasket);Joints et étanchéité;;991/00123;260,0;216,67;281,67;20;2
+991/00127;Joint (Gasket);Joints et étanchéité;;991/00127;260,0;216,67;281,67;20;2
+991/00095;Joint (Gasket);Joints et étanchéité;;991/00095;170,0;141,67;184,17;20;2
+991/00018;Joint (Gasket);Joints et étanchéité;;991/00018;150,0;125,0;162,5;20;4
+991/00130;Joint (Gasket);Joints et étanchéité;;991/00130;280,0;233,33;303,33;20;2
+991/00131;Joint (Gasket);Joints et étanchéité;;991/00131;280,0;233,33;303,33;20;2
+991/00145;Joint (Gasket);Joints et étanchéité;;991/00145;180,0;150,0;195,0;20;2
+991/00147;Joint (Gasket);Joints et étanchéité;;991/00147;180,0;150,0;195,0;20;2
+991/00148;Joint (Gasket);Joints et étanchéité;;991/00148;190,0;158,33;205,83;20;2
+991/00152;Joint (Gasket);Joints et étanchéité;;991/00152;280,0;233,33;303,33;20;2
+991/00156;Joint (Gasket);Joints et étanchéité;;991/00156;280,0;233,33;303,33;20;2
+991/00157;Joint (Gasket);Joints et étanchéité;;991/00157;260,0;216,67;281,67;20;2
+32912001;Filtre fuel;Filtration;;;160,0;133,33;173,33;20;5
+143-2849;Hydraulic filter;Filtration;;143-2849;600,0;500,0;650,0;20;3
+904-50033;Joint;Joints et étanchéité;;904-50033;260,0;216,67;281,67;20;4
+145-4501;Filtre;Filtration;;145-4501;200,0;166,67;216,67;20;6
+JY-0107;Pompe à eau;Moteur et refroidissement;;;1100,0;916,67;1191,67;20;4

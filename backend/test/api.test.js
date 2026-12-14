@@ -1,0 +1,243 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+process.env.LOGIN_RATE_LIMIT = '1000';
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL || 'postgres://gestion:gestion@localhost:5432/pieces_test';
+if (!/test/.test(process.env.DATABASE_URL)) throw new Error('Les tests réinitialisent la base : utilise une base dont le nom contient « test ».');
+const { createApp } = await import('../src/server.js');
+const { pool } = await import('../src/db.js');
+const { migrate } = await import('../scripts/migrate.js');
+const { seedDemo } = await import('../scripts/seed-demo.js');
+
+let server, base;
+test.before(async () => {
+  await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await migrate(() => {});
+  await seedDemo();
+  server = createApp().listen(0); base = `http://127.0.0.1:${server.address().port}`;
+});
+test.after(async () => { server.close(); await pool.end(); });
+
+class Client {
+  constructor() { this.cookie = ''; }
+  async req(method, url, body) {
+    const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch', cookie: this.cookie },
+      body: body === undefined ? undefined : JSON.stringify(body) });
+    const sc = r.headers.get('set-cookie'); if (sc) this.cookie = sc.split(';')[0];
+    const text = await r.text(); let json; try { json = JSON.parse(text); } catch { json = text; }
+    return { status: r.status, body: json };
+  }
+  get(u) { return this.req('GET', u); } post(u, b) { return this.req('POST', u, b ?? {}); } put(u, b) { return this.req('PUT', u, b); } del(u) { return this.req('DELETE', u); }
+}
+async function login(email, pw = 'Demo2026!') {
+  const c = new Client(); const r = await c.post('/api/auth/login', { email, mot_de_passe: pw });
+  assert.equal(r.status, 200, 'login ' + email); c.me = r.body; return c;
+}
+
+test('connexion : mauvais mot de passe, sans session, protection CSRF', async () => {
+  const c = new Client();
+  assert.equal((await c.post('/api/auth/login', { email: 'gerant@exemple.ma', mot_de_passe: 'faux' })).status, 401);
+  assert.equal((await c.get('/api/articles')).status, 401);
+  const g = await login('gerant@exemple.ma');
+  assert.equal(g.me.societe.raison_sociale, 'Pièces Démo SARL');
+  const sansEntete = await fetch(base + '/api/articles', { method: 'POST', headers: { 'Content-Type': 'application/json', cookie: g.cookie }, body: '{}' });
+  assert.equal(sansEntete.status, 403);
+});
+
+test('clients : code automatique, ICE contrôlé, client comptoir protégé', async () => {
+  const g = await login('gerant@exemple.ma');
+  const r = await g.post('/api/clients', { nom: 'Transports Fès Nord', ice: '003344556000077', plafond_credit: 50000 });
+  assert.equal(r.status, 201); assert.equal(r.body.code, 'CL00005'); assert.equal(r.body.solde, 0);
+  assert.equal((await g.post('/api/clients', { nom: 'ICE faux', ice: '123' })).status, 400);
+  const comptoir = (await g.get('/api/clients')).body[0];
+  assert.equal(comptoir.type, 'comptoir');
+  assert.equal((await g.del('/api/clients/' + comptoir.id)).status, 400);
+});
+
+test('rôles : le gérant est verrouillé, on ne donne pas plus de droits qu\'on en a, il reste un gérant', async () => {
+  const g = await login('gerant@exemple.ma');
+  const { roles } = (await g.get('/api/roles')).body;
+  const gerant = roles.find((r) => r.code === 'gerant'), magasinier = roles.find((r) => r.code === 'magasinier');
+  assert.equal((await g.put('/api/roles/' + gerant.id, { libelle: 'Gérant', perms: {} })).status, 403);
+  const moi = (await g.get('/api/utilisateurs')).body.find((u) => u.email === 'gerant@exemple.ma');
+  assert.equal((await g.put('/api/utilisateurs/' + moi.id, { nom: moi.nom, email: moi.email, role_id: magasinier.id })).status, 400);
+  assert.equal((await g.del('/api/utilisateurs/' + moi.id)).status, 400);
+});
+
+// ============================================================ Lots 2 à 4
+const art = async (c, ref) => (await c.get('/api/articles?q=' + encodeURIComponent(ref))).body.find((a) => a.reference === ref);
+const cli = async (c, nom) => (await c.get('/api/clients?q=' + encodeURIComponent(nom))).body[0];
+const an = new Date().getFullYear();
+
+test('location : parc, sortie, facture intermédiaire, retour avec facture finale (série FL), caution', async () => {
+  const g = await login('gerant@exemple.ma'), mag = await login('magasin@exemple.ma');
+  const client = (await g.get('/api/clients')).body.find((c) => c.type !== 'comptoir');
+  assert.equal((await mag.post('/api/engins', { code: 'X', designation: 'X' })).status, 403);
+  const e = await g.post('/api/engins', { code: 'PEL-01', designation: 'Mini-pelle 3,5 t', marque: 'Kubota', compteur_heures: 1200, tarif_jour: 1500, tarif_heure: 200, tarif_operateur_jour: 300, caution_defaut: 10000 });
+  assert.equal(e.status, 201); assert.equal(e.body.statut, 'disponible');
+  assert.equal((await g.post('/api/engins', { code: 'pel-01', designation: 'Doublon' })).status, 400);
+
+  // tarif à la journée avec opérateur et transport
+  const c = await g.post('/api/contrats', { client_id: client.id, engin_id: e.body.id, mode_tarif: 'jour', avec_operateur: true, transport_ht: 800,
+    date_sortie: '2026-03-01', date_retour_prevue: '2026-03-20', chantier: 'Lotissement Al Amal', caution_mode: 'cheque', caution_reference: 'CH 4411' });
+  assert.equal(c.status, 201); assert.equal(c.body.prix_unitaire, 1500); assert.equal(c.body.caution_montant, 10000); assert.equal(c.body.prix_operateur_jour, 300);
+  const s = await g.post(`/api/contrats/${c.body.id}/sortie`, {});
+  assert.equal(s.status, 200); assert.match(s.body.numero, /^CL-2026-\d{5}$/); assert.equal(s.body.caution_statut, 'encaissee'); assert.equal(s.body.compteur_sortie, 1200);
+  assert.equal((await g.get('/api/engins/' + e.body.id)).body.statut, 'loue');
+  // un second contrat sur le même engin ne peut pas sortir
+  const c2 = await g.post('/api/contrats', { client_id: client.id, engin_id: e.body.id, date_sortie: '2026-03-05' });
+  assert.equal((await g.post(`/api/contrats/${c2.body.id}/sortie`, {})).status, 400);
+  // pas d'atelier dans Solution Med
+  assert.equal((await g.post('/api/ordres', { pour: 'parc', engin_id: e.body.id, panne: 'vidange' })).status, 403);
+
+  // facture intermédiaire du 1er au 10 mars : 10 jours de location + 10 jours d'opérateur
+  const f1 = await g.post(`/api/contrats/${c.body.id}/facturer`, { au: '2026-03-10' });
+  assert.equal(f1.status, 201);
+  const d1 = (await g.get('/api/ventes/' + f1.body.document_id)).body;
+  assert.equal(d1.activite, 'location'); assert.equal(d1.total_ht, 10 * 1500 + 10 * 300); assert.equal(d1.contrat.numero, s.body.numero);
+  // une seconde facture attend la validation de la première
+  assert.equal((await g.post(`/api/contrats/${c.body.id}/facturer`, { au: '2026-03-12' })).status, 400);
+  const v1 = await g.post(`/api/ventes/${d1.id}/valider`, {});
+  assert.equal(v1.status, 200); assert.match(v1.body.numero, /^FL-2026-\d{5}$/);
+
+  // retour le 15 mars : facture finale (11 → 15 = 5 jours) + transport + carburant
+  const r = await g.post(`/api/contrats/${c.body.id}/retour`, { date_retour: '2026-03-15', compteur_retour: 1262.5, carburant_ht: 450, etat_retour: 'RAS' });
+  assert.equal(r.status, 200); assert.equal(r.body.contrat.statut, 'clos');
+  const d2 = (await g.get('/api/ventes/' + r.body.document_id)).body;
+  assert.equal(d2.total_ht, 5 * 1500 + 5 * 300 + 800 + 450);
+  assert.equal((await g.post(`/api/contrats/${c.body.id}/facturer`, { au: '2026-03-20' })).status, 400);   // contrat clos
+  const v2 = await g.post(`/api/ventes/${d2.id}/valider`, {});
+  assert.match(v2.body.numero, /^FL-2026-\d{5}$/);
+  const eng = (await g.get('/api/engins/' + e.body.id)).body;
+  assert.equal(eng.statut, 'disponible'); assert.equal(eng.compteur_heures, 1262.5);
+  assert.equal(eng.rentabilite.ca_ht, 15 * 1500 + 15 * 300 + 800 + 450);
+  // caution restituée
+  const cau = await g.post(`/api/contrats/${c.body.id}/caution`, { statut: 'restituee' });
+  assert.equal(cau.body.caution_statut, 'restituee');
+  assert.equal((await g.post(`/api/contrats/${c.body.id}/caution`, { statut: 'retenue' })).status, 400);
+  // contrat PDF
+  const pdf = await fetch(base + `/api/contrats/${c.body.id}/pdf`, { headers: { cookie: g.cookie, 'X-Requested-With': 'fetch' } });
+  assert.equal(pdf.status, 200); assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+
+  // tarif horaire avec minimum de 5 h par jour : 3 jours, compteur +12 h → 15 h facturées
+  await g.del('/api/contrats/' + c2.body.id);
+  const ch = await g.post('/api/contrats', { client_id: client.id, engin_id: e.body.id, mode_tarif: 'heure', minimum_heures_jour: 5, date_sortie: '2026-04-01', caution_montant: 0 });
+  assert.equal(ch.body.prix_unitaire, 200);
+  await g.post(`/api/contrats/${ch.body.id}/sortie`, {});
+  assert.equal((await g.post(`/api/contrats/${ch.body.id}/retour`, { date_retour: '2026-04-03' })).status, 400);   // compteur obligatoire
+  const rh = await g.post(`/api/contrats/${ch.body.id}/retour`, { date_retour: '2026-04-03', compteur_retour: 1274.5 });
+  assert.equal(rh.status, 200);
+  assert.equal((await g.get('/api/ventes/' + rh.body.document_id)).body.total_ht, 15 * 200);
+  // la facture brouillon supprimée libère la période ; la refacturation reste possible après retour ? non : contrat clos
+  const liste = (await g.get('/api/ventes?activite=location')).body;
+  assert.ok(liste.length >= 3 && liste.every((d) => d.activite === 'location'));
+});
+
+test('banque : virement client sur le compte, chèque remis puis impayé, frais, virement vers la caisse, rapprochement', async () => {
+  const g = await login('gerant@exemple.ma'), com = await login('commercial@exemple.ma');
+  assert.equal((await com.get('/api/banque/comptes')).status, 403);
+  const bq = (await g.post('/api/banque/comptes', { nom: 'BMCE — compte courant', banque: 'BMCE', solde_initial: 100000, date_solde_initial: '2026-01-01', principal: true })).body;
+  const caisse = (await g.post('/api/banque/comptes', { type: 'caisse', nom: 'Caisse magasin', solde_initial: 0, date_solde_initial: '2026-01-01' })).body;
+  assert.equal(bq.solde, 100000);
+  const client = (await g.get('/api/clients')).body.find((c) => c.type !== 'comptoir');
+  // virement reçu : crédité tout de suite
+  const v = await g.post('/api/reglements', { sens: 'client', client_id: client.id, mode: 'virement', montant: 1200, compte_id: bq.id, reference: 'VIR-88' });
+  assert.equal(v.status, 201); assert.equal(v.body.compte_nom, 'BMCE — compte courant');
+  // chèque : en portefeuille, rien en banque ; remis : crédité ; impayé : débité en retour
+  const ch = (await g.post('/api/reglements', { sens: 'client', client_id: client.id, mode: 'cheque', montant: 500, reference: '7781', compte_id: bq.id })).body;
+  let c1 = (await g.get('/api/banque/comptes')).body.find((c) => c.id === bq.id);
+  assert.equal(c1.solde, 101200);
+  await g.post(`/api/reglements/${ch.id}/statut`, { statut: 'encaisse', compte_id: bq.id });
+  assert.equal((await g.get('/api/banque/comptes')).body.find((c) => c.id === bq.id).solde, 101700);
+  await g.post(`/api/reglements/${ch.id}/statut`, { statut: 'impaye' });
+  const ops = (await g.get(`/api/banque/operations?compte=${bq.id}`)).body;
+  assert.ok(ops.operations.some((o) => o.nature === 'impaye' && o.sens === 'debit' && o.montant === 500));
+  assert.equal(ops.cloture, 101200);
+  // frais de tenue de compte, virement vers la caisse
+  await g.post('/api/banque/operations', { compte_id: bq.id, nature: 'frais_bancaires', montant: 60, date_operation: '2026-11-30' });
+  await g.post('/api/banque/operations', { compte_id: bq.id, nature: 'virement_interne', compte_destination_id: caisse.id, montant: 2000, date_operation: '2026-12-01' });
+  const cs = (await g.get('/api/banque/comptes')).body;
+  assert.equal(cs.find((c) => c.id === bq.id).solde, 101200 - 60 - 2000);
+  assert.equal(cs.find((c) => c.id === caisse.id).solde, 2000);
+  // rapprochement : le virement client rapproché ne peut plus être supprimé
+  const opV = (await g.get(`/api/banque/operations?compte=${bq.id}`)).body.operations.find((o) => o.reglement_id === v.body.id);
+  assert.equal((await g.post('/api/banque/rapprocher', { ids: [opV.id], releve: 'Relevé 11' })).status, 200);
+  assert.equal((await g.del('/api/reglements/' + v.body.id)).status, 400);
+  assert.equal((await g.get('/api/banque/comptes')).body.find((c) => c.id === bq.id).solde_rapproche, 101200);
+});
+
+test('tout-venant : matériaux, camions, chauffeurs, tarif client, voyages, facture mensuelle FV, gasoil, marges', async () => {
+  const g = await login('gerant@exemple.ma'), com = await login('commercial@exemple.ma');
+  const client = (await g.get('/api/clients')).body.find((c) => c.type !== 'comptoir');
+  const carriere = (await g.get('/api/fournisseurs')).body[0];
+  assert.equal((await com.post('/api/materiaux', { code: 'X', libelle: 'X' })).status, 403);
+  const tv = (await g.post('/api/materiaux', { code: 'TV-0315', libelle: 'Tout-venant 0/31,5', unite: 'm3', prix_vente_m3: 60, prix_achat_m3: 25, carriere_id: carriere.id })).body;
+  const ch = (await g.post('/api/chauffeurs', { nom: 'Driss', prime_voyage: 50 })).body;
+  const cam = (await g.post('/api/camions', { code: 'CAM-01', immatriculation: '12345-A-1', capacite_m3: 20, chauffeur_id: ch.id })).body;
+  const st = (await g.post('/api/camions', { code: 'ST-01', immatriculation: '999-B-2', capacite_m3: 16, sous_traitant: 'Transport Atlas', cout_voyage_st: 300 })).body;
+
+  // au m³ : prix du matériau, volume = capacité du camion, chauffeur du camion, coût carrière calculé
+  const v1 = await g.post('/api/voyages', { client_id: client.id, materiau_id: tv.id, camion_id: cam.id, chantier: 'Lotissement Al Fath', date: '2026-11-05' });
+  assert.equal(v1.status, 201); assert.match(v1.body.numero, /^BV-2026-\d{5}$/);
+  assert.equal(v1.body.mode, 'm3'); assert.equal(v1.body.quantite, 20); assert.equal(v1.body.montant_ht, 1200);
+  assert.equal(v1.body.chauffeur_nom, 'Driss'); assert.equal(v1.body.cout_materiau, 500); assert.equal(v1.body.prime_chauffeur, 50); assert.equal(v1.body.marge_ht, 650);
+  // tarif négocié au voyage pour ce client et ce chantier
+  assert.equal((await g.post('/api/tarifs-voyage', { client_id: client.id, materiau_id: tv.id, chantier: 'Lotissement Al Fath', mode: 'voyage', prix: 1100 })).status, 201);
+  const pr = (await g.get(`/api/voyages/prix?client=${client.id}&materiau=${tv.id}&chantier=lotissement al fath`)).body;
+  assert.equal(pr.prix, 1100); assert.equal(pr.mode, 'voyage');
+  // série de 3 voyages avec le camion sous-traité : coût du sous-traitant, pas de prime
+  const s = await g.post('/api/voyages/serie', { nombre: 3, client_id: client.id, materiau_id: tv.id, camion_id: st.id, chantier: 'Lotissement Al Fath', date: '2026-11-06' });
+  assert.equal(s.status, 201); assert.equal(s.body.ids.length, 3);
+  const v2 = (await g.get('/api/voyages/' + s.body.ids[0])).body;
+  assert.equal(v2.mode, 'voyage'); assert.equal(v2.montant_ht, 1100); assert.equal(v2.cout_transport_st, 300); assert.equal(v2.prime_chauffeur, 0); assert.equal(v2.cout_materiau, 400);
+  // à la tonne sans poids : refusé
+  assert.equal((await g.post('/api/voyages', { client_id: client.id, materiau_id: tv.id, camion_id: cam.id, mode: 'tonne', prix_unitaire: 40 })).status, 400);
+  // le commercial ne voit pas les coûts
+  const vc = (await com.get('/api/voyages/' + v1.body.id)).body;
+  assert.equal(vc.marge_ht, undefined); assert.equal(vc.cout_materiau, undefined);
+  // un voyage annulé n'est pas facturé
+  const v3 = await g.post('/api/voyages', { client_id: client.id, materiau_id: tv.id, camion_id: cam.id, date: '2026-11-07' });
+  await g.post(`/api/voyages/${v3.body.id}/annuler`, { motif: 'Erreur de saisie' });
+
+  // facture mensuelle : 2 lignes (1 au m³, 1 groupée au voyage)
+  const f = await g.post('/api/voyages/facturer', { client_id: client.id, du: '2026-11-01', au: '2026-11-30' });
+  assert.equal(f.status, 201);
+  const d = (await g.get('/api/ventes/' + f.body.document_id)).body;
+  assert.equal(d.activite, 'voyage'); assert.equal(d.lignes.length, 2); assert.equal(d.total_ht, 1200 + 3 * 1100); assert.equal(d.voyages.nb, 4);
+  assert.equal((await g.post('/api/voyages/facturer', { client_id: client.id, du: '2026-11-01', au: '2026-11-30' })).status, 400);   // déjà sur une facture
+  assert.equal((await g.put('/api/voyages/' + v1.body.id, { client_id: client.id, materiau_id: tv.id })).status, 400);              // figé
+  // brouillon supprimé : les voyages se libèrent ; refacturer puis valider : série FV, voyages « facturés »
+  await g.del('/api/ventes/' + d.id);
+  const f2 = await g.post('/api/voyages/facturer', { client_id: client.id, du: '2026-11-01', au: '2026-11-30' });
+  const val = await g.post(`/api/ventes/${f2.body.document_id}/valider`, {});
+  assert.equal(val.status, 200); assert.match(val.body.numero, /^FV-2026-\d{5}$/);
+  assert.equal((await g.get('/api/voyages/' + v1.body.id)).body.statut, 'facture');
+  // relevé PDF et bon de livraison PDF
+  for (const u of [`/api/voyages-recap/pdf?document=${val.body.id}`, `/api/voyages/${v1.body.id}/pdf`]) {
+    const r = await fetch(base + u, { headers: { cookie: g.cookie, 'X-Requested-With': 'fetch' } });
+    assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'application/pdf');
+  }
+  // carrière : montant dû ; gasoil par camion
+  const rel = (await g.get('/api/carrieres/releve?du=2026-11-01&au=2026-11-30')).body;
+  assert.equal(rel.lignes.reduce((t, l) => t + Number(l.montant), 0), 500 + 3 * 400);
+  await g.post('/api/gasoil', { camion_id: cam.id, date: '2026-11-05', litres: 100, montant: 1150 });
+  const gz = (await g.get('/api/gasoil?du=2026-11-01&au=2026-11-30')).body;
+  const pc = gz.par_camion.find((x) => x.id === cam.id);
+  assert.equal(pc.montant, 1150); assert.equal(pc.voyages, 1); assert.equal(pc.par_voyage, 1150);
+  assert.ok(!gz.par_camion.some((x) => x.id === st.id));                                                                   // camion sous-traité : pas de gasoil
+});
+
+test('photos des engins et logos des marques', async () => {
+  const g = await login('gerant@exemple.ma'), com = await login('commercial@exemple.ma');
+  const e = (await g.post('/api/engins', { code: 'PH-01', designation: 'Engin photo', marque: 'MarqueTest', categorie: 'Pelle' })).body;
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  assert.equal((await com.put(`/api/engins/${e.id}/photo`, { image: png })).status, 403);
+  assert.equal((await g.put(`/api/engins/${e.id}/photo`, { image: 'data:text/html;base64,PGI+' })).status, 400);
+  assert.equal((await g.put(`/api/engins/${e.id}/photo`, { image: png })).status, 200);
+  assert.equal((await g.put('/api/marques-engin/logo', { nom: 'MarqueTest', image: png })).status, 200);
+  const x = (await g.get('/api/engins/' + e.id)).body;
+  assert.ok(x.photo_maj); assert.ok(x.logo_maj);
+  const r = await fetch(base + `/api/engins/${e.id}/photo`, { headers: { cookie: g.cookie, 'X-Requested-With': 'fetch' } });
+  assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/png');
+  const l = await fetch(base + '/api/marques-engin/marquetest/logo', { headers: { cookie: g.cookie, 'X-Requested-With': 'fetch' } });
+  assert.equal(l.status, 200);
+});

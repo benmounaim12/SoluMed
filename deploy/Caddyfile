@@ -1,0 +1,5 @@
+# Certificat HTTPS obtenu et renouvelé automatiquement (Let's Encrypt) pour le domaine donné dans .env
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy app:3000
+}

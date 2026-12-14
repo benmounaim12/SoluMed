@@ -1,0 +1,33 @@
+# Lancement local : docker compose up --build   puis ouvrir http://localhost:3000
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gestion
+      POSTGRES_PASSWORD: gestion
+      POSTGRES_DB: gestion
+    volumes:
+      - donnees:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gestion"]
+      interval: 5s
+      retries: 10
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgres://gestion:gestion@db:5432/gestion
+      JWT_SECRET: local-demo-change-me-longue-phrase-secrete
+      COOKIE_SECURE: "false"
+      SEED_DEMO: "true"          # données fictives ; "false" = base vide + compte ADMIN_EMAIL
+      DEMO_PASSWORD: Demo2026!
+      ADMIN_EMAIL: gerant@exemple.ma
+      ADMIN_PASSWORD: Demo2026!
+volumes:
+  donnees:

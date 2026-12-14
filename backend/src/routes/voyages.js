@@ -1,0 +1,353 @@
+// Livraison de tout-venant : matériaux, camions, chauffeurs, tarifs clients, voyages (bons de livraison),
+// gasoil, facture mensuelle récapitulative (série FV), relevé des carrières, marges.
+import { Router } from 'express';
+import { q, tx } from '../db.js';
+import { wrap, bad, notFound, str, isUuid, isDate, money, round2 } from '../util.js';
+import { need, needAny, can } from '../perms.js';
+import { journaliser } from '../audit.js';
+import { totaux, enregistrerLignes } from '../documents.js';
+import { pdfBonVoyage, pdfRecapVoyages } from '../pdf.js';
+
+export const voyagesRouter = Router();
+const lecture = needAny([['voyages', 'voir'], ['flotte', 'voir']]);
+const num = (v, nom, { min = 0, vide = null } = {}) => {
+  if (v === '' || v == null) return vide;
+  const n = Number(v); if (!Number.isFinite(n) || n < min) throw bad(`${nom} invalide.`); return n;
+};
+const aujourdhui = () => new Date().toISOString().slice(0, 10);
+const voitCouts = (ctx) => can(ctx, 'prix_achat', 'voir');
+
+// ---------------------------------------------------------------- Référentiels génériques (matériaux, chauffeurs, camions)
+const REF = {
+  materiaux: {
+    cols: ['code', 'libelle', 'unite', 'prix_vente_m3', 'prix_achat_m3', 'carriere_id', 'taux_tva', 'actif'],
+    lire: (b) => {
+      const code = str(b.code, 30), libelle = str(b.libelle, 200);
+      if (!code || !libelle) throw bad('Indique le code et le libellé du matériau.');
+      if (b.carriere_id && !isUuid(b.carriere_id)) throw bad('Carrière invalide.');
+      return [code, libelle, b.unite === 'tonne' ? 'tonne' : 'm3', num(b.prix_vente_m3, 'Prix de vente'), num(b.prix_achat_m3, 'Prix d\'achat'), b.carriere_id || null,
+        num(b.taux_tva, 'TVA', { vide: 20 }), b.actif !== false];
+    },
+    sel: `SELECT m.*, f.nom AS carriere_nom FROM materiaux m LEFT JOIN fournisseurs f ON f.id = m.carriere_id`, ordre: 'm.actif DESC, m.libelle', alias: 'm',
+  },
+  chauffeurs: {
+    cols: ['nom', 'telephone', 'cin', 'permis', 'prime_voyage', 'actif'],
+    lire: (b) => { const nom = str(b.nom, 120); if (!nom) throw bad('Indique le nom du chauffeur.');
+      return [nom, str(b.telephone, 40), str(b.cin, 20), str(b.permis, 40), num(b.prime_voyage, 'Prime', { vide: 0 }), b.actif !== false]; },
+    sel: `SELECT c.* FROM chauffeurs c`, ordre: 'c.actif DESC, c.nom', alias: 'c',
+  },
+  camions: {
+    cols: ['code', 'immatriculation', 'marque', 'capacite_m3', 'capacite_t', 'chauffeur_id', 'sous_traitant', 'cout_voyage_st', 'actif'],
+    lire: (b) => {
+      const code = str(b.code, 30), immat = str(b.immatriculation, 30);
+      if (!code || !immat) throw bad('Indique le code et l\'immatriculation du camion.');
+      if (b.chauffeur_id && !isUuid(b.chauffeur_id)) throw bad('Chauffeur invalide.');
+      return [code, immat, str(b.marque, 60), num(b.capacite_m3, 'Capacité'), num(b.capacite_t, 'Charge utile'), b.chauffeur_id || null,
+        str(b.sous_traitant, 120), num(b.cout_voyage_st, 'Coût du sous-traitant'), b.actif !== false];
+    },
+    sel: `SELECT c.*, ch.nom AS chauffeur_nom FROM camions c LEFT JOIN chauffeurs ch ON ch.id = c.chauffeur_id`, ordre: 'c.actif DESC, c.code', alias: 'c',
+  },
+};
+for (const [table, R] of Object.entries(REF)) {
+  voyagesRouter.get(`/${table}`, lecture, wrap(async (req, res) => {
+    const rows = (await q(`${R.sel} ${req.query.tous === '1' ? '' : `WHERE ${R.alias}.actif`} ORDER BY ${R.ordre}`)).rows;
+    if (!voitCouts(req.ctx)) rows.forEach((r) => { delete r.prix_achat_m3; delete r.cout_voyage_st; });
+    res.json(rows);
+  }));
+  voyagesRouter.post(`/${table}`, need('flotte', 'creer'), wrap(async (req, res) => {
+    const v = R.lire(req.body || {});
+    const id = (await q(`INSERT INTO ${table} (${R.cols.join(', ')}) VALUES (${R.cols.map((_, i) => '$' + (i + 1)).join(',')}) RETURNING id`, v)).rows[0].id;
+    await journaliser(req.ctx, { action: 'creation', entite: table, entiteId: id, libelle: `${table === 'materiaux' ? 'Matériau' : table === 'camions' ? 'Camion' : 'Chauffeur'} ${v[0]} ajouté` });
+    res.status(201).json((await q(`${R.sel} WHERE ${R.alias}.id = $1`, [id])).rows[0]);
+  }));
+  voyagesRouter.put(`/${table}/:id`, need('flotte', 'modifier'), wrap(async (req, res) => {
+    if (!isUuid(req.params.id)) throw notFound();
+    const cur = (await q(`SELECT * FROM ${table} WHERE id = $1`, [req.params.id])).rows[0];
+    if (!cur) throw notFound();
+    const b = { ...req.body };
+    if (!voitCouts(req.ctx)) { if (table === 'materiaux') b.prix_achat_m3 = cur.prix_achat_m3; if (table === 'camions') b.cout_voyage_st = cur.cout_voyage_st; }
+    const v = R.lire(b);
+    await q(`UPDATE ${table} SET ${R.cols.map((c, i) => `${c} = $${i + 2}`).join(', ')} WHERE id = $1`, [req.params.id, ...v]);
+    res.json((await q(`${R.sel} WHERE ${R.alias}.id = $1`, [req.params.id])).rows[0]);
+  }));
+}
+
+// ---------------------------------------------------------------- Tarifs négociés par client
+voyagesRouter.get('/tarifs-voyage', lecture, wrap(async (req, res) => {
+  const p = [], w = [];
+  if (isUuid(req.query.client)) { p.push(req.query.client); w.push(`t.client_id = $${p.length}`); }
+  res.json((await q(`SELECT t.*, cl.nom AS client_nom, m.libelle AS materiau_libelle, m.code AS materiau_code FROM tarifs_voyage t
+    JOIN clients cl ON cl.id = t.client_id JOIN materiaux m ON m.id = t.materiau_id ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY cl.nom, m.libelle, t.chantier NULLS FIRST`, p)).rows);
+}));
+voyagesRouter.post('/tarifs-voyage', need('voyages', 'modifier'), wrap(async (req, res) => {
+  const b = req.body || {};
+  if (!isUuid(b.client_id) || !isUuid(b.materiau_id)) throw bad('Choisis le client et le matériau.');
+  if (!['voyage', 'm3', 'tonne'].includes(b.mode)) throw bad('Mode de facturation invalide.');
+  const prix = num(b.prix, 'Prix'); if (prix == null) throw bad('Indique le prix.');
+  const r = (await q(`INSERT INTO tarifs_voyage (client_id, materiau_id, chantier, mode, prix) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+    [b.client_id, b.materiau_id, str(b.chantier, 200), b.mode, money(prix)])).rows[0];
+  res.status(201).json(r);
+}));
+voyagesRouter.delete('/tarifs-voyage/:id', need('voyages', 'modifier'), wrap(async (req, res) => {
+  if (!isUuid(req.params.id)) throw notFound();
+  await q('DELETE FROM tarifs_voyage WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+// Prix proposé : tarif du client pour ce chantier, sinon pour tous ses chantiers, sinon prix du matériau
+async function prixPropose(run, { client_id, materiau_id, chantier, mode }) {
+  const t = (await run(`SELECT prix, mode FROM tarifs_voyage WHERE client_id = $1 AND materiau_id = $2 AND ($3::text IS NULL OR mode = $3)
+      AND (chantier IS NULL OR lower(chantier) = lower($4)) ORDER BY chantier IS NULL, cree_le DESC LIMIT 1`, [client_id, materiau_id, mode || null, chantier || ''])).rows[0];
+  if (t) return { prix: Number(t.prix), mode: t.mode, source: 'tarif client' };
+  const m = (await run('SELECT prix_vente_m3, unite FROM materiaux WHERE id = $1', [materiau_id])).rows[0];
+  return { prix: m?.prix_vente_m3 == null ? null : Number(m.prix_vente_m3), mode: m?.unite || 'm3', source: 'prix du matériau' };
+}
+voyagesRouter.get('/voyages/prix', need('voyages', 'creer'), wrap(async (req, res) => {
+  if (!isUuid(req.query.client) || !isUuid(req.query.materiau)) return res.json({ prix: null });
+  res.json(await prixPropose(q, { client_id: req.query.client, materiau_id: req.query.materiau, chantier: str(req.query.chantier, 200), mode: req.query.mode }));
+}));
+
+// ---------------------------------------------------------------- Voyages
+const VSEL = `SELECT v.*, cl.nom AS client_nom, cl.code AS client_code, m.libelle AS materiau_libelle, m.code AS materiau_code,
+    f.nom AS carriere_nom, ca.code AS camion_code, ca.immatriculation AS camion_immat, ch.nom AS chauffeur_nom, d.numero AS facture_numero, d.statut AS facture_statut,
+    round(v.quantite * v.prix_unitaire, 2) AS montant_ht,
+    round(v.quantite * v.prix_unitaire - v.cout_materiau - v.prime_chauffeur - v.cout_transport_st, 2) AS marge_ht,
+    u.trigramme AS cree_par_tri
+  FROM voyages v JOIN clients cl ON cl.id = v.client_id JOIN materiaux m ON m.id = v.materiau_id LEFT JOIN fournisseurs f ON f.id = v.carriere_id
+  LEFT JOIN camions ca ON ca.id = v.camion_id LEFT JOIN chauffeurs ch ON ch.id = v.chauffeur_id LEFT JOIN documents_vente d ON d.id = v.document_id
+  LEFT JOIN utilisateurs u ON u.id = v.cree_par`;
+const masquer = (ctx, v) => { if (!voitCouts(ctx)) { delete v.cout_materiau; delete v.prime_chauffeur; delete v.cout_transport_st; delete v.marge_ht; } return v; };
+
+voyagesRouter.get('/voyages', need('voyages', 'voir'), wrap(async (req, res) => {
+  const p = [], w = [];
+  const add = (sql, val) => { p.push(val); w.push(sql.replace('?', `$${p.length}`)); };
+  if (isDate(req.query.du)) add('v.date >= ?', req.query.du);
+  if (isDate(req.query.au)) add('v.date <= ?', req.query.au);
+  if (isUuid(req.query.client)) add('v.client_id = ?', req.query.client);
+  if (isUuid(req.query.camion)) add('v.camion_id = ?', req.query.camion);
+  if (isUuid(req.query.chauffeur)) add('v.chauffeur_id = ?', req.query.chauffeur);
+  if (isUuid(req.query.carriere)) add('v.carriere_id = ?', req.query.carriere);
+  if (['prevu', 'livre', 'facture', 'annule'].includes(req.query.statut)) add('v.statut = ?', req.query.statut);
+  if (req.query.a_facturer === '1') w.push(`v.statut = 'livre' AND v.document_id IS NULL`);
+  const t = str(req.query.q, 80);
+  if (t) add(`(v.numero ILIKE '%' || ? || '%' OR cl.nom ILIKE '%' || $${p.length + 1} || '%' OR v.chantier ILIKE '%' || $${p.length + 1} || '%' OR ca.immatriculation ILIKE '%' || $${p.length + 1} || '%' OR v.bon_carriere ILIKE '%' || $${p.length + 1} || '%')`, t);
+  const rows = (await q(`${VSEL} ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY v.date DESC, v.heure DESC NULLS LAST, v.cree_le DESC LIMIT 2000`, p)).rows;
+  const actifs = rows.filter((v) => v.statut !== 'annule');
+  const somme = (k) => round2(actifs.reduce((s, v) => s + Number(v[k] || 0), 0));
+  const resume = { nb: actifs.length, m3: somme('volume_m3'), tonnes: somme('poids_t'), ca_ht: somme('montant_ht') };
+  if (voitCouts(req.ctx)) Object.assign(resume, { cout_materiau: somme('cout_materiau'), primes: somme('prime_chauffeur'), sous_traitance: somme('cout_transport_st'), marge_ht: somme('marge_ht') });
+  res.json({ voyages: rows.map((v) => masquer(req.ctx, v)), resume });
+}));
+
+voyagesRouter.get('/voyages/:id', need('voyages', 'voir'), wrap(async (req, res) => {
+  if (!isUuid(req.params.id)) throw notFound();
+  const v = (await q(`${VSEL} WHERE v.id = $1`, [req.params.id])).rows[0];
+  if (!v) throw notFound();
+  res.json(masquer(req.ctx, v));
+}));
+
+// Lecture d'un bon : prix proposé, coûts calculés (achat matériau, prime chauffeur, camion sous-traité)
+async function lireVoyage(c, b, ctx, cur = null) {
+  if (!isUuid(b.client_id)) throw bad('Choisis le client.');
+  if (!isUuid(b.materiau_id)) throw bad('Choisis le matériau.');
+  const client = (await c.query('SELECT id FROM clients WHERE id = $1 AND actif', [b.client_id])).rows[0];
+  if (!client) throw bad('Client introuvable.');
+  const mat = (await c.query('SELECT * FROM materiaux WHERE id = $1', [b.materiau_id])).rows[0];
+  if (!mat) throw bad('Matériau introuvable.');
+  const camion = isUuid(b.camion_id) ? (await c.query('SELECT * FROM camions WHERE id = $1', [b.camion_id])).rows[0] : null;
+  if (b.camion_id && !camion) throw bad('Camion introuvable.');
+  const chauffeurId = isUuid(b.chauffeur_id) ? b.chauffeur_id : camion?.chauffeur_id || null;
+  const chauffeur = chauffeurId ? (await c.query('SELECT * FROM chauffeurs WHERE id = $1', [chauffeurId])).rows[0] : null;
+  const carriereId = isUuid(b.carriere_id) ? b.carriere_id : mat.carriere_id;
+  const chantier = str(b.chantier, 200);
+  const mode = ['voyage', 'm3', 'tonne'].includes(b.mode) ? b.mode : null;
+  const propose = await prixPropose((s, p) => c.query(s, p), { client_id: client.id, materiau_id: mat.id, chantier, mode });
+  const modeF = mode || propose.mode;
+  const volume = num(b.volume_m3, 'Volume'), poids = num(b.poids_t, 'Poids');
+  let quantite = num(b.quantite, 'Quantité');
+  if (quantite == null) quantite = modeF === 'voyage' ? 1 : modeF === 'm3' ? (volume ?? (camion?.capacite_m3 ? Number(camion.capacite_m3) : null)) : poids;
+  if (!(quantite > 0)) throw bad(modeF === 'tonne' ? 'Indique le poids livré (bon de pesée).' : modeF === 'm3' ? 'Indique le volume livré (m³).' : 'Quantité invalide.');
+  const prix = num(b.prix_unitaire, 'Prix', { vide: propose.mode === modeF ? propose.prix : null });
+  if (prix == null) throw bad(`Aucun prix ${modeF === 'voyage' ? 'au voyage' : modeF === 'm3' ? 'au m³' : 'à la tonne'} pour ce client : indique le prix.`);
+  // coûts : quantité achetée à la carrière (m³ ou tonnes réels, sinon capacité du camion)
+  const qteAchat = mat.unite === 'tonne' ? (poids ?? (modeF === 'tonne' ? quantite : camion?.capacite_t ? Number(camion.capacite_t) : 0))
+    : (volume ?? (modeF === 'm3' ? quantite : camion?.capacite_m3 ? Number(camion.capacite_m3) : 0));
+  const volumeF = volume ?? (mat.unite === 'm3' && qteAchat > 0 ? round2(qteAchat) : null);
+  const poidsF = poids ?? (mat.unite === 'tonne' && qteAchat > 0 ? round2(qteAchat) : null);
+  const coutMat = voitCouts(ctx) && b.cout_materiau !== undefined && b.cout_materiau !== '' ? money(b.cout_materiau) : round2(qteAchat * Number(mat.prix_achat_m3 || 0));
+  const statut = ['prevu', 'livre'].includes(b.statut) ? b.statut : (cur?.statut === 'prevu' ? 'prevu' : 'livre');
+  return {
+    date: isDate(b.date) ? b.date : aujourdhui(), heure: /^\d{1,2}:\d{2}/.test(b.heure || '') ? b.heure : null, statut,
+    client_id: client.id, chantier, materiau_id: mat.id, carriere_id: carriereId || null, camion_id: camion?.id || null, chauffeur_id: chauffeur?.id || null,
+    mode: modeF, quantite: round2(quantite), volume_m3: volumeF, poids_t: poidsF, prix_unitaire: money(prix), taux_tva: Number(mat.taux_tva),
+    cout_materiau: coutMat, prime_chauffeur: chauffeur && !camion?.sous_traitant ? Number(chauffeur.prime_voyage) : 0,
+    cout_transport_st: camion?.sous_traitant ? Number(camion.cout_voyage_st || 0) : 0,
+    bon_carriere: str(b.bon_carriere, 60), signe_par: str(b.signe_par, 120), notes: str(b.notes, 1000),
+  };
+}
+
+voyagesRouter.post('/voyages', need('voyages', 'creer'), wrap(async (req, res) => {
+  const r = await tx(async (c) => {
+    const v = await lireVoyage(c, req.body || {}, req.ctx);
+    v.numero = (await c.query(`SELECT prochain_numero('bon_voyage', $1) AS n`, [v.date])).rows[0].n;
+    const cols = Object.keys(v);
+    const id = (await c.query(`INSERT INTO voyages (${cols.join(', ')}, cree_par) VALUES (${cols.map((_, i) => '$' + (i + 1)).join(',')}, $${cols.length + 1}) RETURNING id`,
+      [...Object.values(v), req.ctx.id])).rows[0].id;
+    return { id, numero: v.numero };
+  });
+  res.status(201).json(masquer(req.ctx, (await q(`${VSEL} WHERE v.id = $1`, [r.id])).rows[0]));
+}));
+
+// Plusieurs voyages identiques d'un coup (même camion, même chantier, dans la journée)
+voyagesRouter.post('/voyages/serie', need('voyages', 'creer'), wrap(async (req, res) => {
+  const n = Number(req.body?.nombre);
+  if (!Number.isInteger(n) || n < 1 || n > 50) throw bad('Nombre de voyages invalide (1 à 50).');
+  const ids = await tx(async (c) => {
+    const v = await lireVoyage(c, req.body || {}, req.ctx);
+    const cols = Object.keys(v), out = [];
+    for (let i = 0; i < n; i++) {
+      const numero = (await c.query(`SELECT prochain_numero('bon_voyage', $1) AS n`, [v.date])).rows[0].n;
+      out.push((await c.query(`INSERT INTO voyages (${cols.join(', ')}, numero, cree_par) VALUES (${cols.map((_, k) => '$' + (k + 1)).join(',')}, $${cols.length + 1}, $${cols.length + 2}) RETURNING id`,
+        [...Object.values(v), numero, req.ctx.id])).rows[0].id);
+    }
+    return out;
+  });
+  res.status(201).json({ ids });
+}));
+
+voyagesRouter.put('/voyages/:id', need('voyages', 'modifier'), wrap(async (req, res) => {
+  if (!isUuid(req.params.id)) throw notFound();
+  await tx(async (c) => {
+    const cur = (await c.query('SELECT * FROM voyages WHERE id = $1 FOR UPDATE', [req.params.id])).rows[0];
+    if (!cur) throw notFound();
+    if (cur.statut === 'facture' || cur.document_id) throw bad('Ce voyage est sur une facture : il ne se modifie plus (supprime la facture en brouillon ou fais un avoir).');
+    if (cur.statut === 'annule') throw bad('Ce voyage est annulé.');
+    const v = await lireVoyage(c, req.body || {}, req.ctx, cur);
+    await c.query(`UPDATE voyages SET ${Object.keys(v).map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1`, [cur.id, ...Object.values(v)]);
+  });
+  res.json(masquer(req.ctx, (await q(`${VSEL} WHERE v.id = $1`, [req.params.id])).rows[0]));
+}));
+
+voyagesRouter.post('/voyages/:id/annuler', need('voyages', 'modifier'), wrap(async (req, res) => {
+  const cur = (await q('SELECT numero, statut, document_id FROM voyages WHERE id = $1', [req.params.id])).rows[0];
+  if (!cur) throw notFound();
+  if (cur.document_id) throw bad('Ce voyage est sur une facture : retire-le d\'abord de la facture.');
+  await q(`UPDATE voyages SET statut = 'annule', notes = concat_ws(E'\\n', notes, $2::text) WHERE id = $1`, [req.params.id, str(req.body?.motif, 300) && 'Annulé : ' + str(req.body.motif, 300)]);
+  await journaliser(req.ctx, { action: 'annulation', entite: 'voyage', entiteId: req.params.id, libelle: `Bon de livraison ${cur.numero} annulé` });
+  res.json({ ok: true });
+}));
+
+voyagesRouter.get('/voyages/:id/pdf', need('voyages', 'voir'), wrap(async (req, res) => {
+  if (!isUuid(req.params.id)) throw notFound();
+  const v = (await q(`${VSEL} WHERE v.id = $1`, [req.params.id])).rows[0];
+  if (!v) throw notFound();
+  const buf = await pdfBonVoyage(v, { prix: req.query.prix === '1' });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="${v.numero}.pdf"`);
+  res.send(buf);
+}));
+
+// ---------------------------------------------------------------- Facture mensuelle récapitulative
+// Voyages livrés et pas encore facturés d'un client sur la période → une facture brouillon (FV à la validation),
+// une ligne par matériau / chantier / prix ; le détail des bons est joint en annexe (PDF récapitulatif).
+voyagesRouter.post('/voyages/facturer', need('voyages', 'valider'), wrap(async (req, res) => {
+  const b = req.body || {};
+  if (!isUuid(b.client_id)) throw bad('Choisis le client.');
+  if (!isDate(b.du) || !isDate(b.au) || b.au < b.du) throw bad('Période invalide.');
+  if (!can(req.ctx, 'ventes', 'creer')) throw bad('Il faut aussi le droit « Ventes : créer » pour préparer la facture.');
+  const docId = await tx(async (c) => {
+    const vs = (await c.query(`SELECT v.*, m.libelle AS materiau_libelle FROM voyages v JOIN materiaux m ON m.id = v.materiau_id
+      WHERE v.client_id = $1 AND v.date BETWEEN $2 AND $3 AND v.statut = 'livre' AND v.document_id IS NULL ORDER BY v.date, v.cree_le FOR UPDATE OF v`, [b.client_id, b.du, b.au])).rows;
+    if (!vs.length) throw bad('Aucun voyage livré à facturer pour ce client sur la période.');
+    const groupes = new Map();
+    for (const v of vs) {
+      const k = [v.materiau_id, (v.chantier || '').toLowerCase(), v.mode, v.prix_unitaire, v.taux_tva].join('|');
+      const g = groupes.get(k) || { v, quantite: 0, nb: 0 };
+      g.quantite = round2(g.quantite + Number(v.quantite)); g.nb += 1; groupes.set(k, g);
+    }
+    const fmtD = (d) => d.split('-').reverse().join('/');
+    const UNITE = { voyage: 'voyage(s)', m3: 'm³', tonne: 't' };
+    const lignes = [...groupes.values()].map((g, i) => ({
+      ordre: i, article_id: null, designation: `${g.v.materiau_libelle}${g.v.chantier ? ' — chantier ' + g.v.chantier : ''} — ${g.nb} voyage(s)${g.v.mode !== 'voyage' ? `, ${g.quantite} ${UNITE[g.v.mode]}` : ''} du ${fmtD(b.du)} au ${fmtD(b.au)}`,
+      quantite: g.quantite, prix_unitaire_ht: Number(g.v.prix_unitaire), remise_pct: 0, taux_tva: Number(g.v.taux_tva),
+      total_ht: round2(g.quantite * Number(g.v.prix_unitaire)), cout_unitaire: null }));
+    const t = totaux(lignes, 0);
+    const d = (await c.query(`INSERT INTO documents_vente (type, activite, date, client_id, reference_client, total_ht, total_tva, total_ttc, notes, retour_stock, cree_par)
+      VALUES ('facture', 'voyage', $1, $2, $3, $4, $5, $6, $7, FALSE, $8) RETURNING id`,
+      [isDate(b.date) ? b.date : aujourdhui(), b.client_id, str(b.reference_client, 80), t.total_ht, t.total_tva, t.total_ttc,
+        `Livraisons de tout-venant du ${fmtD(b.du)} au ${fmtD(b.au)} : ${vs.length} bon(s) de livraison (détail en annexe).`, req.ctx.id])).rows[0];
+    await enregistrerLignes(c, 'lignes_vente', d.id, lignes);
+    await c.query(`UPDATE voyages SET document_id = $2 WHERE id = ANY($1)`, [vs.map((v) => v.id), d.id]);
+    return d.id;
+  });
+  res.status(201).json({ document_id: docId });
+}));
+
+// Récapitulatif des bons d'une facture (annexe PDF) ou d'un client sur une période
+voyagesRouter.get('/voyages-recap/pdf', need('voyages', 'voir'), wrap(async (req, res) => {
+  const p = [], w = [`v.statut <> 'annule'`];
+  if (isUuid(req.query.document)) { p.push(req.query.document); w.push(`v.document_id = $${p.length}`); }
+  else {
+    if (!isUuid(req.query.client) || !isDate(req.query.du) || !isDate(req.query.au)) throw bad('Indique le client et la période.');
+    p.push(req.query.client, req.query.du, req.query.au); w.push('v.client_id = $1 AND v.date BETWEEN $2 AND $3');
+  }
+  const rows = (await q(`${VSEL} WHERE ${w.join(' AND ')} ORDER BY v.date, v.heure NULLS LAST, v.cree_le`, p)).rows;
+  if (!rows.length) throw bad('Aucun voyage.');
+  const doc = isUuid(req.query.document) ? (await q('SELECT numero, date FROM documents_vente WHERE id = $1', [req.query.document])).rows[0] : null;
+  const buf = await pdfRecapVoyages(rows, { document: doc, du: req.query.du, au: req.query.au });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="releve-voyages.pdf"`);
+  res.send(buf);
+}));
+
+// ---------------------------------------------------------------- Carrières : quantités et montants dus sur une période
+voyagesRouter.get('/carrieres/releve', need('prix_achat', 'voir'), wrap(async (req, res) => {
+  const du = isDate(req.query.du) ? req.query.du : aujourdhui().slice(0, 8) + '01', au = isDate(req.query.au) ? req.query.au : aujourdhui();
+  res.json({ du, au, lignes: (await q(`SELECT f.id AS carriere_id, f.nom AS carriere, m.libelle AS materiau, count(*)::int AS voyages,
+      COALESCE(sum(v.volume_m3), 0) AS m3, COALESCE(sum(v.poids_t), 0) AS tonnes, sum(v.cout_materiau) AS montant
+    FROM voyages v JOIN materiaux m ON m.id = v.materiau_id LEFT JOIN fournisseurs f ON f.id = v.carriere_id
+    WHERE v.statut <> 'annule' AND v.date BETWEEN $1 AND $2 GROUP BY f.id, f.nom, m.libelle ORDER BY f.nom NULLS LAST, m.libelle`, [du, au])).rows });
+}));
+
+// ---------------------------------------------------------------- Gasoil
+voyagesRouter.get('/gasoil', need('flotte', 'voir'), wrap(async (req, res) => {
+  const du = isDate(req.query.du) ? req.query.du : null, au = isDate(req.query.au) ? req.query.au : null;
+  const rows = (await q(`SELECT g.*, ca.code AS camion_code, ca.immatriculation, e.code AS engin_code, e.designation AS engin_designation FROM pleins_gasoil g
+    LEFT JOIN camions ca ON ca.id = g.camion_id LEFT JOIN engins e ON e.id = g.engin_id
+    WHERE ($1::date IS NULL OR g.date >= $1) AND ($2::date IS NULL OR g.date <= $2) ORDER BY g.date DESC, g.cree_le DESC LIMIT 1000`, [du, au])).rows;
+  // Par camion : litres, montant, voyages et gasoil moyen par voyage sur la période
+  const parCamion = (await q(`SELECT ca.id, ca.code, ca.immatriculation,
+      COALESCE((SELECT sum(litres) FROM pleins_gasoil g WHERE g.camion_id = ca.id AND ($1::date IS NULL OR g.date >= $1) AND ($2::date IS NULL OR g.date <= $2)), 0) AS litres,
+      COALESCE((SELECT sum(montant) FROM pleins_gasoil g WHERE g.camion_id = ca.id AND ($1::date IS NULL OR g.date >= $1) AND ($2::date IS NULL OR g.date <= $2)), 0) AS montant,
+      (SELECT count(*) FROM voyages v WHERE v.camion_id = ca.id AND v.statut <> 'annule' AND ($1::date IS NULL OR v.date >= $1) AND ($2::date IS NULL OR v.date <= $2))::int AS voyages
+    FROM camions ca WHERE ca.actif AND ca.sous_traitant IS NULL ORDER BY ca.code`, [du, au])).rows
+    .map((c) => ({ ...c, litres: Number(c.litres), montant: Number(c.montant), par_voyage: c.voyages ? round2(Number(c.montant) / c.voyages) : null }));
+  res.json({ pleins: rows, par_camion: parCamion });
+}));
+voyagesRouter.post('/gasoil', need('voyages', 'creer'), wrap(async (req, res) => {
+  const b = req.body || {};
+  if (!isUuid(b.camion_id) && !isUuid(b.engin_id)) throw bad('Choisis le camion ou l\'engin.');
+  const litres = num(b.litres, 'Litres'); const montant = num(b.montant, 'Montant');
+  if (!(litres > 0) || montant == null) throw bad('Indique les litres et le montant.');
+  const r = (await q(`INSERT INTO pleins_gasoil (camion_id, engin_id, date, litres, montant, kilometrage, station, reference, cree_par)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [isUuid(b.camion_id) ? b.camion_id : null, isUuid(b.engin_id) ? b.engin_id : null, isDate(b.date) ? b.date : aujourdhui(),
+    litres, money(montant), num(b.kilometrage, 'Kilométrage'), str(b.station, 120), str(b.reference, 60), req.ctx.id])).rows[0];
+  res.status(201).json(r);
+}));
+voyagesRouter.delete('/gasoil/:id', need('flotte', 'supprimer'), wrap(async (req, res) => {
+  if (!isUuid(req.params.id)) throw notFound();
+  await q('DELETE FROM pleins_gasoil WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+// ---------------------------------------------------------------- Tableau des voyages (accueil)
+voyagesRouter.get('/voyages-resume', need('voyages', 'voir'), wrap(async (req, res) => {
+  const r = (await q(`SELECT
+      count(*) FILTER (WHERE date = current_date AND statut <> 'annule')::int AS jour,
+      count(*) FILTER (WHERE date >= date_trunc('month', current_date) AND statut <> 'annule')::int AS mois,
+      COALESCE(sum(quantite * prix_unitaire) FILTER (WHERE date >= date_trunc('month', current_date) AND statut <> 'annule'), 0) AS ca_mois,
+      count(*) FILTER (WHERE statut = 'livre' AND document_id IS NULL)::int AS a_facturer,
+      COALESCE(sum(quantite * prix_unitaire) FILTER (WHERE statut = 'livre' AND document_id IS NULL), 0) AS a_facturer_ht
+    FROM voyages`)).rows[0];
+  res.json({ jour: r.jour, mois: r.mois, ca_mois: round2(r.ca_mois), a_facturer: r.a_facturer, a_facturer_ht: round2(r.a_facturer_ht) });
+}));

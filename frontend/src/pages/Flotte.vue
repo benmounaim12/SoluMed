@@ -1,0 +1,165 @@
+<script setup>
+// Flotte et référentiels des voyages : matériaux, camions, chauffeurs, tarifs négociés, gasoil, relevé des carrières.
+import { ref, reactive, computed, watch, onMounted } from 'vue';
+import Modal from '../components/Modal.vue';
+import Icone from '../components/Icone.vue';
+import { api, qs } from '../api.js';
+import { can, notify, confirmDialog } from '../store.js';
+import { useQueryParam } from '../composables.js';
+import { fmt, qte, fdate, today, MODES_VOYAGE } from '../utils.js';
+
+const onglet = useQueryParam('onglet');
+const ONGLETS = computed(() => [['materiaux', 'Matériaux'], ['camions', 'Camions'], ['chauffeurs', 'Chauffeurs'], ['tarifs', 'Tarifs clients'], ['gasoil', 'Gasoil'],
+  ...(can('prix_achat', 'voir') ? [['carrieres', 'Carrières']] : [])]);
+const vue = computed(() => onglet.value || 'materiaux');
+const couts = computed(() => can('prix_achat', 'voir'));
+
+const materiaux = ref([]), camions = ref([]), chauffeurs = ref([]), tarifs = ref([]), clients = ref([]), carrieres = ref([]), engins = ref([]);
+const gasoil = ref(null), releve = ref(null);
+const periode = reactive({ du: today().slice(0, 8) + '01', au: today() });
+async function charger() {
+  [materiaux.value, camions.value, chauffeurs.value] = await Promise.all([api.get('/materiaux?tous=1'), api.get('/camions?tous=1'), api.get('/chauffeurs?tous=1')]);
+  if (vue.value === 'tarifs') tarifs.value = await api.get('/tarifs-voyage');
+  if (vue.value === 'gasoil') gasoil.value = await api.get('/gasoil' + qs(periode));
+  if (vue.value === 'carrieres') releve.value = await api.get('/carrieres/releve' + qs(periode));
+}
+watch([vue, () => periode.du, () => periode.au], charger);
+onMounted(async () => {
+  clients.value = (await api.get('/clients').catch(() => [])).filter((c) => c.type !== 'comptoir');
+  if (can('fournisseurs', 'voir')) carrieres.value = await api.get('/fournisseurs').catch(() => []);
+  engins.value = await api.get('/engins').catch(() => []);
+  charger();
+});
+
+// Formulaires
+const ed = ref(null);   // { table, ...champs }
+const nouveau = (table) => {
+  const base = { materiaux: { code: '', libelle: '', unite: 'm3', prix_vente_m3: '', prix_achat_m3: '', carriere_id: '', taux_tva: 20, actif: true },
+    camions: { code: '', immatriculation: '', marque: '', capacite_m3: '', capacite_t: '', chauffeur_id: '', sous_traitant: '', cout_voyage_st: '', actif: true },
+    chauffeurs: { nom: '', telephone: '', cin: '', permis: '', prime_voyage: 0, actif: true },
+    tarifs: { client_id: '', materiau_id: '', chantier: '', mode: 'voyage', prix: '' },
+    gasoil: { camion_id: '', engin_id: '', date: today(), litres: '', montant: '', kilometrage: '', station: '', reference: '' } }[table];
+  ed.value = { table, ...base };
+};
+const modifier = (table, x) => { ed.value = { table, ...x, carriere_id: x.carriere_id || '', chauffeur_id: x.chauffeur_id || '' }; };
+async function enregistrer() {
+  const { table, ...x } = ed.value;
+  const url = { tarifs: '/tarifs-voyage', gasoil: '/gasoil' }[table] || '/' + table;
+  if (x.id && !['tarifs', 'gasoil'].includes(table)) await api.put(`${url}/${x.id}`, x); else await api.post(url, x);
+  notify('Enregistré.'); await charger();
+}
+async function supprimer(url, libelle) { if (await confirmDialog(`Supprimer ${libelle} ?`, 'Supprimer')) { try { await api.del(url); await charger(); } catch (e) { notify(e.message); } } }
+const TITRES = { materiaux: 'Matériau', camions: 'Camion', chauffeurs: 'Chauffeur', tarifs: 'Tarif négocié', gasoil: 'Plein de gasoil' };
+const totalGasoil = computed(() => (gasoil.value?.pleins || []).reduce((s, g) => s + Number(g.montant), 0));
+const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l) => s + Number(l.montant), 0));
+</script>
+<template>
+  <div class="page active">
+    <div class="page-head">
+      <div><h1>Flotte et matériaux</h1><div class="sub">Camions, chauffeurs, matériaux et leurs prix, tarifs négociés par client, gasoil et achats aux carrières.</div></div>
+      <div>
+        <button v-if="vue === 'gasoil' && can('voyages', 'creer')" class="btn amber" @click="nouveau('gasoil')"><Icone nom="plus" :taille="17" /> Plein de gasoil</button>
+        <button v-else-if="vue === 'tarifs' && can('voyages', 'modifier')" class="btn amber" @click="nouveau('tarifs')"><Icone nom="plus" :taille="17" /> Tarif</button>
+        <button v-else-if="['materiaux', 'camions', 'chauffeurs'].includes(vue) && can('flotte', 'creer')" class="btn amber" @click="nouveau(vue)"><Icone nom="plus" :taille="17" /> {{ TITRES[vue] }}</button>
+      </div>
+    </div>
+    <div class="bascules no-print" role="tablist"><button v-for="[k, l] in ONGLETS" :key="k" type="button" role="tab" class="bascule" :class="{ on: vue === k }" @click="onglet = k">{{ l }}</button></div>
+    <div v-if="['gasoil', 'carrieres'].includes(vue)" class="card" style="padding:10px 16px;display:flex;gap:10px;align-items:center">
+      <label class="sub-note">Du <input v-model="periode.du" type="date"></label><label class="sub-note">au <input v-model="periode.au" type="date"></label></div>
+
+    <div v-if="vue === 'materiaux'" class="card"><div class="tablewrap"><table>
+      <thead><tr><th>Code</th><th>Matériau</th><th>Unité</th><th class="num">Prix de vente HT</th><th v-if="couts" class="num">Prix d'achat</th><th>Carrière</th><th></th></tr></thead>
+      <tbody><tr v-for="m in materiaux" :key="m.id" :style="m.actif ? '' : 'opacity:.5'"><td class="mono"><b>{{ m.code }}</b></td><td>{{ m.libelle }}</td><td>{{ m.unite === 'tonne' ? 'tonne' : 'm³' }}</td>
+        <td class="num mono">{{ m.prix_vente_m3 != null ? fmt(m.prix_vente_m3) : '—' }}</td><td v-if="couts" class="num mono">{{ m.prix_achat_m3 != null ? fmt(m.prix_achat_m3) : '—' }}</td><td>{{ m.carriere_nom || '—' }}</td>
+        <td><button v-if="can('flotte', 'modifier')" class="link-btn" @click="modifier('materiaux', m)">modifier</button></td></tr>
+        <tr v-if="!materiaux.length"><td colspan="7" class="empty-state">Ajoute les matériaux livrés (tout-venant 0/31,5, sable, gravette…) avec leurs prix.</td></tr></tbody></table></div></div>
+
+    <div v-if="vue === 'camions'" class="card"><div class="tablewrap"><table>
+      <thead><tr><th>Code</th><th>Immatriculation</th><th>Marque</th><th class="num">Capacité</th><th>Chauffeur habituel</th><th>Propriété</th><th></th></tr></thead>
+      <tbody><tr v-for="c in camions" :key="c.id" :style="c.actif ? '' : 'opacity:.5'"><td class="mono"><b>{{ c.code }}</b></td><td class="mono">{{ c.immatriculation }}</td><td>{{ c.marque || '—' }}</td>
+        <td class="num">{{ c.capacite_m3 ? qte(c.capacite_m3) + ' m³' : '' }}{{ c.capacite_t ? ' · ' + qte(c.capacite_t) + ' t' : '' }}</td><td>{{ c.chauffeur_nom || '—' }}</td>
+        <td>{{ c.sous_traitant ? 'Sous-traitant : ' + c.sous_traitant : 'Société' }}<span v-if="c.sous_traitant && couts && c.cout_voyage_st" class="sub-note"> · {{ fmt(c.cout_voyage_st) }} / voyage</span></td>
+        <td><button v-if="can('flotte', 'modifier')" class="link-btn" @click="modifier('camions', c)">modifier</button></td></tr>
+        <tr v-if="!camions.length"><td colspan="7" class="empty-state">Aucun camion.</td></tr></tbody></table></div></div>
+
+    <div v-if="vue === 'chauffeurs'" class="card"><div class="tablewrap"><table>
+      <thead><tr><th>Chauffeur</th><th>Téléphone</th><th>CIN</th><th>Permis</th><th class="num">Prime / voyage</th><th></th></tr></thead>
+      <tbody><tr v-for="c in chauffeurs" :key="c.id" :style="c.actif ? '' : 'opacity:.5'"><td><b>{{ c.nom }}</b></td><td>{{ c.telephone || '—' }}</td><td>{{ c.cin || '—' }}</td><td>{{ c.permis || '—' }}</td>
+        <td class="num mono">{{ fmt(c.prime_voyage) }}</td><td><button v-if="can('flotte', 'modifier')" class="link-btn" @click="modifier('chauffeurs', c)">modifier</button></td></tr>
+        <tr v-if="!chauffeurs.length"><td colspan="6" class="empty-state">Aucun chauffeur.</td></tr></tbody></table></div></div>
+
+    <div v-if="vue === 'tarifs'" class="card"><div class="tablewrap"><table>
+      <thead><tr><th>Client</th><th>Matériau</th><th>Chantier</th><th>Facturé</th><th class="num">Prix HT</th><th></th></tr></thead>
+      <tbody><tr v-for="t in tarifs" :key="t.id"><td><b>{{ t.client_nom }}</b></td><td>{{ t.materiau_libelle }}</td><td>{{ t.chantier || 'Tous ses chantiers' }}</td><td>{{ MODES_VOYAGE[t.mode] }}</td>
+        <td class="num mono">{{ fmt(t.prix) }}</td><td><button v-if="can('voyages', 'modifier')" class="link-btn" @click="supprimer('/tarifs-voyage/' + t.id, 'ce tarif')">supprimer</button></td></tr>
+        <tr v-if="!tarifs.length"><td colspan="6" class="empty-state">Aucun tarif négocié : le prix du matériau s'applique. Un tarif client (au voyage, au m³ ou à la tonne) est proposé automatiquement à la saisie du voyage.</td></tr></tbody></table></div></div>
+
+    <template v-if="vue === 'gasoil' && gasoil">
+      <div class="card"><div style="padding:12px 16px"><h3 style="margin:0;font-size:15px">Par camion sur la période</h3></div><div class="tablewrap"><table>
+        <thead><tr><th>Camion</th><th class="num">Litres</th><th class="num">Montant</th><th class="num">Voyages</th><th class="num">Gasoil / voyage</th></tr></thead>
+        <tbody><tr v-for="c in gasoil.par_camion" :key="c.id"><td><span class="mono">{{ c.code }}</span> {{ c.immatriculation }}</td><td class="num mono">{{ qte(c.litres) }}</td><td class="num mono">{{ fmt(c.montant) }}</td>
+          <td class="num">{{ c.voyages }}</td><td class="num mono"><b>{{ c.par_voyage != null ? fmt(c.par_voyage) : '—' }}</b></td></tr></tbody></table></div></div>
+      <div class="card"><div style="padding:12px 16px;display:flex;justify-content:space-between"><h3 style="margin:0;font-size:15px">Pleins</h3><span class="sub-note">Total {{ fmt(totalGasoil) }} Dhs</span></div><div class="tablewrap"><table>
+        <thead><tr><th>Date</th><th>Camion / engin</th><th class="num">Litres</th><th class="num">Montant</th><th class="num">Km</th><th>Station</th><th></th></tr></thead>
+        <tbody><tr v-for="g in gasoil.pleins" :key="g.id"><td>{{ fdate(g.date) }}</td><td>{{ g.camion_code ? g.camion_code + ' — ' + g.immatriculation : g.engin_code + ' — ' + g.engin_designation }}</td>
+          <td class="num mono">{{ qte(g.litres) }}</td><td class="num mono">{{ fmt(g.montant) }}</td><td class="num">{{ g.kilometrage ? qte(g.kilometrage) : '' }}</td><td>{{ g.station || '' }} <span class="sub-note">{{ g.reference || '' }}</span></td>
+          <td><button v-if="can('flotte', 'supprimer')" class="link-btn" @click="supprimer('/gasoil/' + g.id, 'ce plein')">supprimer</button></td></tr>
+          <tr v-if="!gasoil.pleins.length"><td colspan="7" class="empty-state">Aucun plein sur la période.</td></tr></tbody></table></div></div>
+    </template>
+
+    <div v-if="vue === 'carrieres' && releve" class="card"><div style="padding:12px 16px;display:flex;justify-content:space-between"><h3 style="margin:0;font-size:15px">Achats aux carrières (d'après les voyages)</h3><b class="mono">{{ fmt(totalCarrieres) }} Dhs</b></div>
+      <div class="tablewrap"><table><thead><tr><th>Carrière</th><th>Matériau</th><th class="num">Voyages</th><th class="num">m³</th><th class="num">Tonnes</th><th class="num">Montant estimé</th></tr></thead>
+        <tbody><tr v-for="(l, k) in releve.lignes" :key="k"><td><b>{{ l.carriere || 'Sans carrière' }}</b></td><td>{{ l.materiau }}</td><td class="num">{{ l.voyages }}</td><td class="num">{{ qte(l.m3) }}</td><td class="num">{{ qte(l.tonnes) }}</td><td class="num mono">{{ fmt(l.montant) }}</td></tr>
+          <tr v-if="!releve.lignes.length"><td colspan="6" class="empty-state">Aucun voyage sur la période.</td></tr></tbody></table></div>
+      <div class="sub-note" style="padding:8px 16px">À comparer avec la facture de la carrière (quantités × prix d'achat du matériau ou saisi sur le bon).</div></div>
+
+    <Modal v-if="ed" :title="(ed.id ? 'Modifier — ' : 'Nouveau — ') + TITRES[ed.table]" :on-submit="enregistrer" @close="ed = null">
+      <template v-if="ed.table === 'materiaux'">
+        <div class="field-row"><label>Code</label><input v-model="ed.code" required maxlength="30" placeholder="TV-0315"></div>
+        <div class="field-row"><label>Libellé</label><input v-model="ed.libelle" required maxlength="200" placeholder="Tout-venant 0/31,5"></div>
+        <div class="field-row"><label>Unité de prix</label><select v-model="ed.unite"><option value="m3">m³</option><option value="tonne">tonne</option></select></div>
+        <div class="field-row"><label>Prix de vente HT</label><input v-model="ed.prix_vente_m3" type="number" min="0" step="0.01" style="width:130px"><span class="sub-note" style="margin-left:6px">par {{ ed.unite === 'tonne' ? 'tonne' : 'm³' }}</span></div>
+        <div v-if="couts" class="field-row"><label>Prix d'achat HT</label><input v-model="ed.prix_achat_m3" type="number" min="0" step="0.01" style="width:130px"><span class="sub-note" style="margin-left:6px">à la carrière</span></div>
+        <div v-if="carrieres.length" class="field-row"><label>Carrière</label><select v-model="ed.carriere_id"><option value="">—</option><option v-for="c in carrieres" :key="c.id" :value="c.id">{{ c.nom }}</option></select></div>
+        <div class="field-row"><label>TVA %</label><input v-model="ed.taux_tva" type="number" min="0" max="100" style="width:80px"></div>
+        <div class="field-row"><label>Actif</label><input v-model="ed.actif" type="checkbox"></div>
+      </template>
+      <template v-if="ed.table === 'camions'">
+        <div class="field-row"><label>Code</label><input v-model="ed.code" required maxlength="30" placeholder="CAM-01"></div>
+        <div class="field-row"><label>Immatriculation</label><input v-model="ed.immatriculation" required maxlength="30"></div>
+        <div class="field-row"><label>Marque</label><input v-model="ed.marque" maxlength="60"></div>
+        <div class="field-row"><label>Capacité (m³)</label><input v-model="ed.capacite_m3" type="number" min="0" step="0.5" style="width:110px"></div>
+        <div class="field-row"><label>Charge utile (t)</label><input v-model="ed.capacite_t" type="number" min="0" step="0.5" style="width:110px"></div>
+        <div class="field-row"><label>Chauffeur habituel</label><select v-model="ed.chauffeur_id"><option value="">—</option><option v-for="c in chauffeurs" :key="c.id" :value="c.id">{{ c.nom }}</option></select></div>
+        <div class="field-row"><label>Sous-traitant</label><input v-model="ed.sous_traitant" maxlength="120" placeholder="vide si le camion est à la société"></div>
+        <div v-if="ed.sous_traitant && couts" class="field-row"><label>Prix payé / voyage</label><input v-model="ed.cout_voyage_st" type="number" min="0" step="0.01" style="width:130px"></div>
+        <div class="field-row"><label>Actif</label><input v-model="ed.actif" type="checkbox"></div>
+      </template>
+      <template v-if="ed.table === 'chauffeurs'">
+        <div class="field-row"><label>Nom</label><input v-model="ed.nom" required maxlength="120"></div>
+        <div class="field-row"><label>Téléphone</label><input v-model="ed.telephone" maxlength="40"></div>
+        <div class="field-row"><label>CIN</label><input v-model="ed.cin" maxlength="20"></div>
+        <div class="field-row"><label>Permis</label><input v-model="ed.permis" maxlength="40"></div>
+        <div class="field-row"><label>Prime par voyage</label><input v-model="ed.prime_voyage" type="number" min="0" step="0.01" style="width:120px"></div>
+        <div class="field-row"><label>Actif</label><input v-model="ed.actif" type="checkbox"></div>
+      </template>
+      <template v-if="ed.table === 'tarifs'">
+        <div class="field-row"><label>Client</label><select v-model="ed.client_id" required><option value="">— Choisir —</option><option v-for="c in clients" :key="c.id" :value="c.id">{{ c.nom }}</option></select></div>
+        <div class="field-row"><label>Matériau</label><select v-model="ed.materiau_id" required><option value="">— Choisir —</option><option v-for="m in materiaux.filter((x) => x.actif)" :key="m.id" :value="m.id">{{ m.libelle }}</option></select></div>
+        <div class="field-row"><label>Chantier</label><input v-model="ed.chantier" maxlength="200" placeholder="vide : tous ses chantiers"></div>
+        <div class="field-row"><label>Facturé</label><select v-model="ed.mode"><option v-for="(l, k) in MODES_VOYAGE" :key="k" :value="k">{{ l }}</option></select></div>
+        <div class="field-row"><label>Prix HT</label><input v-model="ed.prix" type="number" min="0" step="0.01" required style="width:130px"></div>
+      </template>
+      <template v-if="ed.table === 'gasoil'">
+        <div class="field-row"><label>Camion</label><select v-model="ed.camion_id"><option value="">—</option><option v-for="c in camions.filter((x) => x.actif && !x.sous_traitant)" :key="c.id" :value="c.id">{{ c.code }} — {{ c.immatriculation }}</option></select></div>
+        <div v-if="!ed.camion_id" class="field-row"><label>ou engin</label><select v-model="ed.engin_id"><option value="">—</option><option v-for="e in engins" :key="e.id" :value="e.id">{{ e.code }} — {{ e.designation }}</option></select></div>
+        <div class="field-row"><label>Date</label><input v-model="ed.date" type="date" required></div>
+        <div class="field-row"><label>Litres</label><input v-model="ed.litres" type="number" min="0.1" step="0.1" required style="width:110px"></div>
+        <div class="field-row"><label>Montant (Dhs)</label><input v-model="ed.montant" type="number" min="0" step="0.01" required style="width:130px"></div>
+        <div class="field-row"><label>Kilométrage</label><input v-model="ed.kilometrage" type="number" min="0" style="width:130px"></div>
+        <div class="field-row"><label>Station</label><input v-model="ed.station" maxlength="120"></div>
+        <div class="field-row"><label>N° de bon</label><input v-model="ed.reference" maxlength="60"></div>
+      </template>
+    </Modal>
+  </div>
+</template>

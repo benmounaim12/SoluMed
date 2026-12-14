@@ -1,0 +1,5 @@
+node_modules/
+backend/public/
+.env
+*.log
+.neon
