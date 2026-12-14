@@ -1,5 +1,6 @@
 // PDF des documents de vente et d'achat (pdfmake, polices Roboto embarquées : aucun navigateur côté serveur).
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 import { q } from './db.js';
 import { LIBELLE_TYPE, montantEnLettres } from './documents.js';
 
@@ -9,7 +10,7 @@ const vfs = require('pdfmake/build/vfs_fonts');
 const f = (n) => Buffer.from((vfs.pdfMake ? vfs.pdfMake.vfs : vfs)[n], 'base64');
 const printer = new PdfPrinter({ Roboto: { normal: f('Roboto-Regular.ttf'), bold: f('Roboto-Medium.ttf'), italics: f('Roboto-Italic.ttf'), bolditalics: f('Roboto-MediumItalic.ttf') } });
 
-const GRAPHITE = '#12171E', ORANGE = '#C2410C', SIGNAL = '#F26B1D', ACIER = '#566070', TRAIT = '#DCE1E8';
+const GRAPHITE = '#12171E', ORANGE = '#D7261E', SIGNAL = '#E2392A', ACIER = '#566070', TRAIT = '#DCE1E8';
 const n2 = (n) => Number(n || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/ | /g, ' ');
 const nq = (n) => Number(n || 0).toLocaleString('fr-FR', { maximumFractionDigits: 2 }).replace(/ | /g, ' ');
 const jj = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '');
@@ -23,13 +24,13 @@ function enPdf(def) {
   });
 }
 
-// Écrou hexagonal de la charte
-const logo = { svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M32 4l24 14v28L32 60 8 46V18z" fill="#C2410C"/><circle cx="32" cy="32" r="11" fill="#FFFFFF"/></svg>', width: 36 };
+// Monogramme « SM » du logo Solution Med
+const logo = { image: 'data:image/png;base64,' + readFileSync(new URL('./logo-pdf.png', import.meta.url)).toString('base64'), width: 52 };
 
 function entete(soc, titre, numero, infos) {
   return [
     { columns: [
-      { width: 46, ...logo },
+      { width: 76, ...logo },
       { width: '*', stack: [
         { text: soc.raison_sociale.toUpperCase(), bold: true, fontSize: 14 },
         { text: [soc.adresse, soc.ville].filter(Boolean).join(' · '), color: ACIER },
