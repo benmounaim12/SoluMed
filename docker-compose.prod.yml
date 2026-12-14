@@ -25,6 +25,7 @@ services:
       TRUST_PROXY: "1"
       DATABASE_URL: postgres://gestion:${POSTGRES_PASSWORD}@solumed-db:5432/gestion
       JWT_SECRET: ${JWT_SECRET:?à définir dans .env}
+      GROUPE_TOKEN: ${GROUPE_TOKEN:-}   # portail groupe.jalili.ma (lecture seule) ; vide = désactivé
       ADMIN_EMAIL: ${ADMIN_EMAIL:?à définir dans .env}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?à définir dans .env}
       ADMIN_NOM: ${ADMIN_NOM:-Gérant}
