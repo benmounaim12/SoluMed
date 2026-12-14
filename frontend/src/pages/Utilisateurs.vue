@@ -112,7 +112,7 @@ async function saveNewRole() {
       <div class="field-row"><label>Rôle</label><select v-model="uf.role_id"><option v-for="r in roles" :key="r.id" :value="r.id">{{ r.libelle }}</option></select></div>
     </Modal>
     <Modal v-if="modal === 'role'" title="Nouveau rôle" :on-submit="saveNewRole" submit-label="Créer le rôle" @close="modal = null">
-      <div class="field-row"><label>Nom du rôle</label><input v-model="rf.libelle" placeholder="Ex : Vendeur comptoir senior" required></div>
+      <div class="field-row"><label>Nom du rôle</label><input v-model="rf.libelle" placeholder="Ex : Dispatcheur voyages" required></div>
       <div class="field-row"><label>Description</label><input v-model="rf.description"></div>
       <div class="field-row" style="border-bottom:none"><label>Copier les droits de</label><select v-model="rf.copier_de"><option value="">— Aucun droit au départ —</option><option v-for="r in roles" :key="r.id" :value="r.id">{{ r.libelle }}</option></select></div>
     </Modal>

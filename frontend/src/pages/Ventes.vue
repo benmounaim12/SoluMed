@@ -32,7 +32,7 @@ const exporter = () => downloadCSV('ventes.csv', [['Numéro', 'Type', 'Activité
 <template>
   <div class="page active">
     <div class="page-head">
-      <div><h1>Ventes</h1><div class="sub">Devis, commandes, bons de livraison, factures, avoirs et tickets du comptoir.</div></div>
+      <div><h1>Ventes</h1><div class="sub">Devis, factures de location et de voyages, factures mensuelles et avoirs.</div></div>
       <div v-if="can('ventes', 'creer')">
         <button v-if="can('ventes', 'exporter')" class="btn ghost" @click="exporter">Exporter</button>
         <router-link class="btn ghost" :to="{ path: '/ventes/nouveau', query: { type: 'devis' } }"><Icone nom="devis" :taille="17" /> Devis</router-link>

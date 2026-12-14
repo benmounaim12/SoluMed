@@ -28,12 +28,10 @@ const k = (n) => (Math.abs(n) >= 1000 ? Math.round(n / 1000) + ' k' : Math.round
     <div v-if="error" class="inline-error">{{ error }}</div>
     <template v-if="tb">
       <div class="kpi-row">
-        <div class="kpi"><div class="label">Chiffre d'affaires HT</div><div class="value">{{ fmt(tb.ca_ht) }}</div><div class="sub-note">{{ tb.factures }} facture(s) · {{ tb.tickets }} ticket(s)</div>
+        <div class="kpi"><div class="label">Chiffre d'affaires HT</div><div class="value">{{ fmt(tb.ca_ht) }}</div><div class="sub-note">{{ tb.factures }} facture(s)</div>
           <div v-if="tb.par_activite" class="sub-note">Tout-venant {{ fmt(tb.par_activite.voyage) }} · Location {{ fmt(tb.par_activite.location) }} · Autres {{ fmt(tb.par_activite.magasin) }}</div></div>
         <div v-if="tb.marge != null" class="kpi"><div class="label">Marge brute</div><div class="value">{{ tb.taux_marge != null ? tb.taux_marge.toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' %' : '—' }}</div><div class="sub-note">{{ fmt(tb.marge) }} Dhs</div></div>
-        <div class="kpi"><div class="label">Panier moyen comptoir</div><div class="value">{{ fmt(tb.panier_moyen) }}</div><div class="sub-note">TTC par ticket</div></div>
         <div class="kpi"><div class="label">Encours clients</div><div class="value">{{ fmt(tb.encours.total) }}</div><div class="sub-note" :style="{ color: tb.encours.echu > 0 ? 'var(--red)' : '' }">dont {{ fmt(tb.encours.echu) }} échus</div></div>
-        <div v-if="tb.valeur_stock != null" class="kpi"><div class="label">Valeur du stock</div><div class="value">{{ fmt(tb.valeur_stock) }}</div><div class="sub-note">au coût moyen</div></div>
       </div>
       <div style="display:flex;gap:16px;flex-wrap:wrap">
         <div class="card" style="flex:2 1 520px;padding:16px 18px">
@@ -48,24 +46,18 @@ const k = (n) => (Math.abs(n) >= 1000 ? Math.round(n / 1000) + ' k' : Math.round
         </div>
         <div class="card" style="flex:1 1 300px;padding:16px 18px">
           <h3 style="margin:0 0 10px;font-size:15px">À traiter</h3>
-          <div v-for="a in tb.alertes" :key="a.id" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
-            <span class="pill" :class="a.stock <= 0 ? 'overdue' : 'pending'">{{ a.stock <= 0 ? 'Rupture' : 'Stock bas' }}</span><span class="mono">{{ a.reference }}</span><span class="sub-note">{{ qte(a.stock) }} / min {{ qte(a.stock_min) }}</span></div>
           <router-link v-for="e in tb.echues" :key="e.id" :to="'/ventes/' + e.id" style="display:flex;gap:8px;align-items:center;margin-bottom:6px;text-decoration:none;color:inherit">
             <span class="pill overdue">Échue</span><span>{{ e.client }} · {{ e.numero }}</span><b class="mono" style="margin-left:auto">{{ fmt(e.reste) }}</b></router-link>
           <div v-for="r in tb.portefeuille" :key="r.id" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
             <span class="pill muted">{{ MODES[r.mode] }}</span><span>{{ r.client }} · {{ r.echeance ? fdate(r.echeance) : 'à remettre' }}</span><b class="mono" style="margin-left:auto">{{ fmt(r.montant) }}</b></div>
-          <p v-if="!tb.alertes.length && !tb.echues.length && !tb.portefeuille.length" class="sub-note">Rien à signaler.</p>
+          <p v-if="!tb.echues.length && !tb.portefeuille.length" class="sub-note">Rien à signaler.</p>
         </div>
       </div>
-      <div class="card"><div class="card-head"><h3>Meilleures ventes de la période</h3></div><div class="tablewrap"><table>
+      <div class="card"><div class="card-head"><h3>Principaux articles facturés sur la période</h3></div><div class="tablewrap"><table>
         <thead><tr><th>Référence</th><th>Désignation</th><th class="num">Qté</th><th class="num">CA HT</th><th v-if="can('prix_achat', 'voir')" class="num">Marge</th></tr></thead>
         <tbody><tr v-for="t in tb.top" :key="t.reference"><td class="mono"><b>{{ t.reference }}</b></td><td>{{ t.designation }}</td><td class="num">{{ qte(t.quantite) }}</td><td class="num mono">{{ fmt(t.ca_ht) }}</td>
           <td v-if="can('prix_achat', 'voir')" class="num">{{ Number(t.ca_ht) ? Math.round((t.marge / t.ca_ht) * 100) + ' %' : '' }}</td></tr>
           <tr v-if="!tb.top.length"><td colspan="5" class="empty-state">Aucune vente sur la période.</td></tr></tbody>
-      </table></div></div>
-      <div v-if="tb.dormants?.length" class="card"><div class="card-head"><h3>Stock dormant (aucun mouvement depuis 6 mois)</h3></div><div class="tablewrap"><table>
-        <thead><tr><th>Référence</th><th>Désignation</th><th class="num">Stock</th><th class="num">Valeur</th></tr></thead>
-        <tbody><tr v-for="d in tb.dormants" :key="d.reference"><td class="mono">{{ d.reference }}</td><td>{{ d.designation }}</td><td class="num">{{ qte(d.stock) }}</td><td class="num mono">{{ fmt(d.valeur) }}</td></tr></tbody>
       </table></div></div>
     </template>
   </div>

@@ -25,7 +25,7 @@ const exporter = () => downloadCSV('clients.csv', [['Code', 'Type', 'Nom', 'ICE'
 </script>
 <template>
   <div class="page active">
-    <div class="page-head"><div><h1>Clients</h1><div class="sub">Clients en compte et client comptoir. Le solde suit les factures, avoirs et règlements.</div></div>
+    <div class="page-head"><div><h1>Clients</h1><div class="sub">Entreprises, chantiers et particuliers. Le solde suit les factures, avoirs et règlements.</div></div>
       <div><button v-if="can('clients', 'exporter')" class="btn ghost" @click="exporter">Exporter</button>
         <button v-if="can('clients', 'creer')" class="btn amber" @click="ouvrir()">+ Nouveau client</button></div></div>
     <div class="card" style="padding:12px 16px"><input v-model="rq" placeholder="Nom, code, téléphone ou ICE" style="width:100%;padding:9px 12px"></div>
