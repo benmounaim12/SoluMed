@@ -21,6 +21,7 @@ import { atelierRouter } from './routes/atelier.js';
 import { banqueRouter } from './routes/banque.js';
 import { voyagesRouter } from './routes/voyages.js';
 import { groupeRouter } from './routes/groupe.js';
+import { ssoRouter } from './sso.js';
 
 export function createApp() {
   const app = express();
@@ -41,7 +42,7 @@ export function createApp() {
 
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   app.use('/api/auth', authRouter);
-  app.use('/api', groupeRouter);   // portail du groupe : jeton GROUPE_TOKEN, avant l'authentification par session
+  app.use('/api', groupeRouter, ssoRouter);   // portail du groupe : jeton GROUPE_TOKEN, avant l'authentification par session
   app.use('/api', requireAuth);
   app.use('/api', adminRouter, catalogueRouter, stockRouter, tiersRouter, ventesRouter, comptoirRouter, reglementsRouter, achatsRouter, accueilRouter, locationRouter, atelierRouter, banqueRouter, voyagesRouter);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Route inconnue.')));
