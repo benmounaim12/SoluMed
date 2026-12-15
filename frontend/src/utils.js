@@ -79,7 +79,8 @@ export const pillVoyage = { prevu: 'muted', livre: 'info', facture: 'done', annu
 // Image choisie par l'utilisateur → data URL redimensionnée (côté navigateur) ; PNG gardé pour les logos (transparence)
 export function redimensionner(fichier, max = 1200, png = false) {
   return new Promise((ok, ko) => {
-    if (!/^image\/(jpeg|png|webp)$/.test(fichier?.type || '')) { ko(new Error('Choisis une image JPEG, PNG ou WebP.')); return; }
+    // JPEG, PNG, WebP ; HEIC (photos d'iPhone) quand le navigateur sait le lire (Safari)
+    if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(fichier?.type || '')) { ko(new Error('Choisis une image JPEG, PNG ou WebP.')); return; }
     const img = new Image(), url = URL.createObjectURL(fichier);
     img.onload = () => {
       const k = Math.min(1, max / Math.max(img.width, img.height));
@@ -87,7 +88,7 @@ export function redimensionner(fichier, max = 1200, png = false) {
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
       ok(png ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.82));
     };
-    img.onerror = () => { URL.revokeObjectURL(url); ko(new Error('Image illisible.')); };
+    img.onerror = () => { URL.revokeObjectURL(url); ko(new Error(/hei[cf]/.test(fichier.type) ? 'Ce navigateur ne lit pas les photos HEIC : enregistrez-la en JPEG ou réglez l\'iPhone sur « Le plus compatible ».' : 'Image illisible.')); };
     img.src = url;
   });
 }
