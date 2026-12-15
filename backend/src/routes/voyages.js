@@ -45,7 +45,10 @@ const REF = {
       return [code, immat, str(b.marque, 60), num(b.capacite_m3, 'Capacité'), num(b.capacite_t, 'Charge utile'), b.chauffeur_id || null,
         str(b.sous_traitant, 120), num(b.cout_voyage_st, 'Coût du sous-traitant'), b.actif !== false];
     },
-    sel: `SELECT c.*, ch.nom AS chauffeur_nom FROM camions c LEFT JOIN chauffeurs ch ON ch.id = c.chauffeur_id`, ordre: 'c.actif DESC, c.code', alias: 'c',
+    // Un camion de la société peut aussi être au parc de location : on indique sa fiche engin et s'il est loué en ce moment
+    sel: `SELECT c.*, ch.nom AS chauffeur_nom, eg.id AS engin_id, eg.code AS engin_code,
+        EXISTS (SELECT 1 FROM contrats_location cl WHERE cl.engin_id = eg.id AND cl.statut = 'en_cours') AS en_location
+      FROM camions c LEFT JOIN chauffeurs ch ON ch.id = c.chauffeur_id LEFT JOIN engins eg ON eg.camion_id = c.id`, ordre: 'c.actif DESC, c.code', alias: 'c',
   },
 };
 for (const [table, R] of Object.entries(REF)) {

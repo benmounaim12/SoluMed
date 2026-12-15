@@ -47,6 +47,7 @@ const TARIFS = [['tarif_jour', 'Tarif jour HT'], ['tarif_mois', 'Tarif mois HT']
           <h1><span class="mono">{{ e.code }}</span> · {{ e.designation }} <span class="pill" :class="pillEngin[e.statut]">{{ STATUTS_ENGIN[e.statut] }}</span>
             <span v-if="!e.actif" class="pill muted">Retiré du parc</span></h1>
           <div v-if="e.statut === 'loue'" class="sub">Loué à <b>{{ e.loue_a }}</b> — <router-link :to="'/locations/' + e.contrat_id" class="mono">{{ e.contrat_numero }}</router-link>{{ e.date_retour_prevue ? ', retour prévu le ' + fdate(e.date_retour_prevue) : '' }}</div>
+          <div v-if="e.camion_code" class="sub">Aussi camion de voyages <router-link to="/flotte?onglet=camions" class="mono">{{ e.camion_code }}</router-link> : pensez à ne pas le programmer en voyage pendant une location.</div>
           <div v-if="e.statut === 'atelier'" class="sub">À l'atelier — <router-link :to="'/atelier/' + e.ordre_id" class="mono">{{ e.ordre_numero }}</router-link></div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">

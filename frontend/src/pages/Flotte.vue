@@ -81,7 +81,8 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
 
     <div v-if="vue === 'camions'" class="card"><div class="tablewrap"><table>
       <thead><tr><th>Code</th><th>Immatriculation</th><th>Marque</th><th class="num">Kilométrage</th><th class="num">Capacité</th><th>Chauffeur habituel</th><th>Propriété</th><th></th></tr></thead>
-      <tbody><tr v-for="c in camions" :key="c.id" :style="c.actif ? '' : 'opacity:.5'"><td class="mono"><b>{{ c.code }}</b></td><td class="mono">{{ c.immatriculation }}<span v-if="c.gps_id" class="pill green" style="margin-left:6px" title="Relié au boîtier Allo GPS">GPS</span></td><td>{{ c.marque || '—' }}</td>
+      <tbody><tr v-for="c in camions" :key="c.id" :style="c.actif ? '' : 'opacity:.5'"><td class="mono"><b>{{ c.code }}</b></td><td class="mono">{{ c.immatriculation }}<span v-if="c.gps_id" class="pill green" style="margin-left:6px" title="Relié au boîtier Allo GPS">GPS</span>
+          <router-link v-if="c.engin_id" :to="'/parc/' + c.engin_id" class="pill" :class="c.en_location ? 'amber' : 'muted'" style="margin-left:4px;text-decoration:none" title="Aussi au parc de location">{{ c.en_location ? 'En location' : 'Parc location' }}</router-link></td><td>{{ c.marque || '—' }}</td>
         <td class="num">{{ c.compteur_km != null ? qte(c.compteur_km) + ' km' : '—' }}</td>
         <td class="num">{{ c.capacite_m3 ? qte(c.capacite_m3) + ' m³' : '' }}{{ c.capacite_t ? ' · ' + qte(c.capacite_t) + ' t' : '' }}</td><td>{{ c.chauffeur_nom || '—' }}</td>
         <td>{{ c.sous_traitant ? 'Sous-traitant : ' + c.sous_traitant : 'Société' }}<span v-if="c.sous_traitant && couts && c.cout_voyage_st" class="sub-note"> · {{ fmt(c.cout_voyage_st) }} / voyage</span></td>

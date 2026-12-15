@@ -153,7 +153,8 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
         <div class="field-row"><label>Chantier</label><input v-model="v.chantier" list="chantiers-voyage" placeholder="Lieu de livraison"></div>
         <div class="field-row"><label>Matériau *</label><select v-model="v.materiau_id" required><option v-for="m in materiaux" :key="m.id" :value="m.id">{{ m.libelle }}</option></select></div>
         <div class="field-row"><label>Camion</label><select v-model="v.camion_id"><option value="">—</option>
-          <option v-for="c in camions" :key="c.id" :value="c.id">{{ c.code }} — {{ c.immatriculation }}{{ c.capacite_m3 ? ` (${qte(c.capacite_m3)} m³)` : '' }}{{ c.sous_traitant ? ' · ' + c.sous_traitant : '' }}</option></select></div>
+          <option v-for="c in camions" :key="c.id" :value="c.id">{{ c.code }} — {{ c.immatriculation }}{{ c.capacite_m3 ? ` (${qte(c.capacite_m3)} m³)` : '' }}{{ c.sous_traitant ? ' · ' + c.sous_traitant : '' }}{{ c.en_location ? ' · en location' : '' }}</option></select></div>
+        <div v-if="camionChoisi?.en_location" class="field-row"><label></label><span class="sub-note" style="color:#B42318">Ce camion est actuellement en location ({{ camionChoisi.engin_code }}).</span></div>
         <div class="field-row"><label>Chauffeur</label><select v-model="v.chauffeur_id"><option value="">—</option><option v-for="c in chauffeurs" :key="c.id" :value="c.id">{{ c.nom }}</option></select></div>
         <div v-if="carrieres.length" class="field-row"><label>Carrière</label><select v-model="v.carriere_id"><option value="">Celle du matériau</option><option v-for="c in carrieres" :key="c.id" :value="c.id">{{ c.nom }}</option></select></div>
         <div class="field-row"><label>N° bon carrière</label><input v-model="v.bon_carriere" maxlength="60" placeholder="bon de chargement / pesée"></div>

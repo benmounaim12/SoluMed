@@ -22,7 +22,7 @@ const iso = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : d);
 
 // ---------------------------------------------------------------- Parc d'engins
 // Statut calculé : loué (contrat en cours), à l'atelier (ordre de réparation du parc ouvert), hors service, disponible
-const ESEL = `SELECT e.*, ph.maj AS photo_maj, mq.maj AS logo_maj,
+const ESEL = `SELECT e.*, ph.maj AS photo_maj, mq.maj AS logo_maj, (SELECT cam.code FROM camions cam WHERE cam.id = e.camion_id) AS camion_code,
     c.id AS contrat_id, c.numero AS contrat_numero, c.date_retour_prevue, cl.nom AS loue_a,
     o.id AS ordre_id, o.numero AS ordre_numero,
     CASE WHEN c.id IS NOT NULL THEN 'loue' WHEN o.id IS NOT NULL THEN 'atelier' WHEN e.hors_service THEN 'hors_service' ELSE 'disponible' END AS statut
