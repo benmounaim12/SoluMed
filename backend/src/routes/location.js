@@ -1,7 +1,7 @@
 // Location d'engins : parc, contrats (sortie, retour, caution) et facturation par périodes (série FL).
 import { Router } from 'express';
 import { q, tx } from '../db.js';
-import { wrap, bad, notFound, str, isUuid, isDate, money, round2 } from '../util.js';
+import { wrap, bad, notFound, str, isUuid, isDate, money, round2, lienGps } from '../util.js';
 import { need, needAny, can } from '../perms.js';
 import { journaliser } from '../audit.js';
 import { totaux, enregistrerLignes } from '../documents.js';
@@ -22,7 +22,7 @@ const iso = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : d);
 
 // ---------------------------------------------------------------- Parc d'engins
 // Statut calculé : loué (contrat en cours), à l'atelier (ordre de réparation du parc ouvert), hors service, disponible
-const ESEL = `SELECT e.*, ph.maj AS photo_maj, mq.maj AS logo_maj, (SELECT cam.code FROM camions cam WHERE cam.id = e.camion_id) AS camion_code,
+const ESEL = `SELECT e.*, ph.maj AS photo_maj, mq.maj AS logo_maj, (SELECT cam.code FROM camions cam WHERE cam.id = e.camion_id) AS camion_code, (SELECT cam.lien_gps FROM camions cam WHERE cam.id = e.camion_id) AS camion_lien_gps,
     c.id AS contrat_id, c.numero AS contrat_numero, c.date_retour_prevue, cl.nom AS loue_a,
     o.id AS ordre_id, o.numero AS ordre_numero,
     CASE WHEN c.id IS NOT NULL THEN 'loue' WHEN o.id IS NOT NULL THEN 'atelier' WHEN e.hors_service THEN 'hors_service' ELSE 'disponible' END AS statut
@@ -72,9 +72,9 @@ function lireEngin(b) {
   return [code, designation, str(b.categorie, 60), str(b.marque, 60), str(b.modele, 60), str(b.numero_serie, 60), str(b.immatriculation, 30),
     annee == null ? null : Math.trunc(annee), nombre(b.compteur_heures, 'Compteur', { vide: 0 }),
     nombre(b.tarif_jour, 'Tarif jour'), nombre(b.tarif_mois, 'Tarif mois'), nombre(b.tarif_heure, 'Tarif heure'), nombre(b.tarif_operateur_jour, 'Tarif opérateur'),
-    nombre(b.caution_defaut, 'Caution'), b.hors_service === true, str(b.notes, 1000), b.actif !== false];
+    nombre(b.caution_defaut, 'Caution'), b.hors_service === true, str(b.notes, 1000), b.actif !== false, lienGps(b.lien_gps), str(b.gps_id, 40)];
 }
-const COLS_ENGIN = 'code, designation, categorie, marque, modele, numero_serie, immatriculation, annee, compteur_heures, tarif_jour, tarif_mois, tarif_heure, tarif_operateur_jour, caution_defaut, hors_service, notes, actif';
+const COLS_ENGIN = 'code, designation, categorie, marque, modele, numero_serie, immatriculation, annee, compteur_heures, tarif_jour, tarif_mois, tarif_heure, tarif_operateur_jour, caution_defaut, hors_service, notes, actif, lien_gps, gps_id';
 
 locationRouter.post('/engins', need('parc', 'creer'), wrap(async (req, res) => {
   const v = lireEngin(req.body || {});

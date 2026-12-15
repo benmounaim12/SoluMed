@@ -46,7 +46,8 @@ async function enregistrer() { const e = await api.post('/engins', form); refres
         <tr v-for="e in liste" :key="e.id" class="row-click" @click="router.push('/parc/' + e.id)">
           <td><img v-if="photoEngin(e)" :src="photoEngin(e)" alt="" class="engin-vignette" loading="lazy"><div v-else class="engin-vignette"></div></td>
           <td class="mono"><b>{{ e.code }}</b></td>
-          <td>{{ e.designation }}<div class="sub-note">{{ [e.categorie, e.immatriculation].filter(Boolean).join(' · ') }}</div></td>
+          <td>{{ e.designation }}<div class="sub-note">{{ [e.categorie, e.immatriculation].filter(Boolean).join(' · ') }}
+            <BoutonGps v-if="e.gps_id || e.lien_gps || e.camion_id" compact :vehicule="{ immatriculation: e.immatriculation, lien_gps: e.lien_gps || e.camion_lien_gps }" style="margin-left:6px" @click.stop /></div></td>
           <td>{{ [e.marque, e.modele].filter(Boolean).join(' ') || '—' }}</td>
           <td><span class="pill" :class="pillEngin[e.statut]">{{ STATUTS_ENGIN[e.statut] }}</span>
             <div v-if="e.statut === 'loue'" class="sub-note">{{ e.loue_a }}{{ e.date_retour_prevue ? ' · retour ' + fdate(e.date_retour_prevue) : '' }}</div>

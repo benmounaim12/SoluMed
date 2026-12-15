@@ -43,3 +43,11 @@ export async function majOptionnels(run, table, id, body, spec) {
   if (!cols.length) return;
   await run(`UPDATE ${table} SET ${cols.map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1`, [id, ...cols.map((k) => str(body[k], spec[k]))]);
 }
+
+// Lien de suivi GPS d'un véhicule (lien de partage de la plateforme GPS) : https uniquement
+export function lienGps(v) {
+  const s = str(v, 500);
+  if (!s) return null;
+  if (!/^https:\/\/[^\s]+$/i.test(s)) throw bad('Le lien GPS doit commencer par https://');
+  return s;
+}

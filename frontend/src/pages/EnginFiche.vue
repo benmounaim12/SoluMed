@@ -35,7 +35,7 @@ async function envoyer(ev, logo = false) {
 }
 async function retirerPhoto() { if (await confirmDialog('Retirer la photo de cet engin ?', 'Retirer')) { await api.del(`/engins/${e.value.id}/photo`); await charger(); } }
 const CHAMPS = [['code', 'Code'], ['designation', 'Désignation'], ['categorie', 'Catégorie'], ['marque', 'Marque'], ['modele', 'Modèle'], ['annee', 'Année'],
-  ['numero_serie', 'N° de série'], ['immatriculation', 'Immatriculation']];
+  ['numero_serie', 'N° de série'], ['immatriculation', 'Immatriculation'], ['lien_gps', 'Lien de suivi GPS'], ['gps_id', 'N° de boîtier GPS']];
 const TARIFS = [['tarif_jour', 'Tarif jour HT'], ['tarif_mois', 'Tarif mois HT'], ['tarif_heure', 'Tarif heure HT'], ['tarif_operateur_jour', 'Opérateur / jour HT'], ['caution_defaut', 'Caution par défaut']];
 </script>
 <template>
@@ -51,7 +51,7 @@ const TARIFS = [['tarif_jour', 'Tarif jour HT'], ['tarif_mois', 'Tarif mois HT']
           <div v-if="e.statut === 'atelier'" class="sub">À l'atelier — <router-link :to="'/atelier/' + e.ordre_id" class="mono">{{ e.ordre_numero }}</router-link></div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <BoutonGps />
+          <BoutonGps :vehicule="{ immatriculation: e.immatriculation, lien_gps: e.lien_gps || e.camion_lien_gps }" />
           <router-link v-if="e.statut === 'disponible' && can('location', 'creer')" class="btn amber" :to="{ path: '/locations/nouveau', query: { engin: e.id } }">Louer cet engin</router-link>
           <router-link v-if="e.statut !== 'loue' && e.statut !== 'atelier' && can('atelier', 'creer')" class="btn ghost" :to="{ path: '/atelier/nouveau', query: { engin: e.id } }">Envoyer à l'atelier</router-link>
           <button v-if="can('parc', 'modifier') && !edition" class="btn ghost" @click="edition = true">Modifier</button>

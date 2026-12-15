@@ -38,7 +38,7 @@ onMounted(async () => {
 const ed = ref(null);   // { table, ...champs }
 const nouveau = (table) => {
   const base = { materiaux: { code: '', libelle: '', unite: 'm3', prix_vente_m3: '', prix_achat_m3: '', carriere_id: '', taux_tva: 20, actif: true },
-    camions: { code: '', immatriculation: '', marque: '', capacite_m3: '', capacite_t: '', chauffeur_id: '', sous_traitant: '', cout_voyage_st: '', actif: true },
+    camions: { code: '', immatriculation: '', marque: '', capacite_m3: '', capacite_t: '', chauffeur_id: '', sous_traitant: '', cout_voyage_st: '', actif: true, lien_gps: '' },
     chauffeurs: { nom: '', telephone: '', cin: '', permis: '', prime_voyage: 0, actif: true },
     tarifs: { client_id: '', materiau_id: '', chantier: '', mode: 'voyage', prix: '' },
     gasoil: { camion_id: '', engin_id: '', date: today(), litres: '', montant: '', kilometrage: '', station: '', reference: '' } }[table];
@@ -82,6 +82,7 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
     <div v-if="vue === 'camions'" class="card"><div class="tablewrap"><table>
       <thead><tr><th>Code</th><th>Immatriculation</th><th>Marque</th><th class="num">Kilométrage</th><th class="num">Capacité</th><th>Chauffeur habituel</th><th>Propriété</th><th></th></tr></thead>
       <tbody><tr v-for="c in camions" :key="c.id" :style="c.actif ? '' : 'opacity:.5'"><td class="mono"><b>{{ c.code }}</b></td><td class="mono">{{ c.immatriculation }}<span v-if="c.gps_id" class="pill green" style="margin-left:6px" title="Relié au boîtier Allo GPS">GPS</span>
+          <BoutonGps v-if="c.gps_id || c.lien_gps" compact :vehicule="c" style="margin-left:4px" />
           <router-link v-if="c.engin_id" :to="'/parc/' + c.engin_id" class="pill" :class="c.en_location ? 'amber' : 'muted'" style="margin-left:4px;text-decoration:none" title="Aussi au parc de location">{{ c.en_location ? 'En location' : 'Parc location' }}</router-link></td><td>{{ c.marque || '—' }}</td>
         <td class="num">{{ c.compteur_km != null ? qte(c.compteur_km) + ' km' : '—' }}</td>
         <td class="num">{{ c.capacite_m3 ? qte(c.capacite_m3) + ' m³' : '' }}{{ c.capacite_t ? ' · ' + qte(c.capacite_t) + ' t' : '' }}</td><td>{{ c.chauffeur_nom || '—' }}</td>
@@ -135,6 +136,7 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
       <template v-if="ed.table === 'camions'">
         <div class="field-row"><label>Code</label><input v-model="ed.code" required maxlength="30" placeholder="CAM-01"></div>
         <div class="field-row"><label>Immatriculation</label><input v-model="ed.immatriculation" required maxlength="30"></div>
+        <div class="field-row"><label>Lien de suivi GPS</label><input v-model="ed.lien_gps" type="url" placeholder="https://… (lien de partage Allo GPS, facultatif)"></div>
         <div class="field-row"><label>Marque</label><input v-model="ed.marque" maxlength="60"></div>
         <div class="field-row"><label>Capacité (m³)</label><input v-model="ed.capacite_m3" type="number" min="0" step="0.5" style="width:110px"></div>
         <div class="field-row"><label>Charge utile (t)</label><input v-model="ed.capacite_t" type="number" min="0" step="0.5" style="width:110px"></div>

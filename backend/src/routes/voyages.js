@@ -2,6 +2,7 @@
 // gasoil, facture mensuelle récapitulative (série FV), relevé des carrières, marges.
 import { Router } from 'express';
 import { q, tx } from '../db.js';
+import { lienGps } from '../util.js';
 import { wrap, bad, notFound, str, isUuid, isDate, money, round2 } from '../util.js';
 import { need, needAny, can } from '../perms.js';
 import { journaliser } from '../audit.js';
@@ -37,13 +38,13 @@ const REF = {
     sel: `SELECT c.* FROM chauffeurs c`, ordre: 'c.actif DESC, c.nom', alias: 'c',
   },
   camions: {
-    cols: ['code', 'immatriculation', 'marque', 'capacite_m3', 'capacite_t', 'chauffeur_id', 'sous_traitant', 'cout_voyage_st', 'actif'],
+    cols: ['code', 'immatriculation', 'marque', 'capacite_m3', 'capacite_t', 'chauffeur_id', 'sous_traitant', 'cout_voyage_st', 'actif', 'lien_gps'],
     lire: (b) => {
       const code = str(b.code, 30), immat = str(b.immatriculation, 30);
       if (!code || !immat) throw bad('Indique le code et l\'immatriculation du camion.');
       if (b.chauffeur_id && !isUuid(b.chauffeur_id)) throw bad('Chauffeur invalide.');
       return [code, immat, str(b.marque, 60), num(b.capacite_m3, 'Capacité'), num(b.capacite_t, 'Charge utile'), b.chauffeur_id || null,
-        str(b.sous_traitant, 120), num(b.cout_voyage_st, 'Coût du sous-traitant'), b.actif !== false];
+        str(b.sous_traitant, 120), num(b.cout_voyage_st, 'Coût du sous-traitant'), b.actif !== false, lienGps(b.lien_gps)];
     },
     // Un camion de la société peut aussi être au parc de location : on indique sa fiche engin et s'il est loué en ce moment
     sel: `SELECT c.*, ch.nom AS chauffeur_nom, eg.id AS engin_id, eg.code AS engin_code,
