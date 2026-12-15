@@ -1,4 +1,5 @@
 <script setup>
+import BoutonGps from '../components/BoutonGps.vue';
 // Parc d'engins de location : statut en temps réel (disponible, loué, à l'atelier, hors service), tarifs et compteur.
 import { ref, reactive, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
@@ -30,7 +31,7 @@ async function enregistrer() { const e = await api.post('/engins', form); refres
     <div class="page-head">
       <div><div class="sub"><router-link to="/locations" class="back-link">← Location</router-link></div>
         <h1>Parc d'engins</h1><div class="sub">Engins proposés à la location : statut, compteur horaire, tarifs, historique et rentabilité.</div></div>
-      <div><button v-if="can('parc', 'creer')" class="btn amber" @click="ouvrir"><Icone nom="plus" :taille="17" /> Ajouter un engin</button></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><BoutonGps /><button v-if="can('parc', 'creer')" class="btn amber" @click="ouvrir"><Icone nom="plus" :taille="17" /> Ajouter un engin</button></div>
     </div>
     <div class="bascules no-print" role="tablist">
       <button type="button" role="tab" class="bascule" :class="{ on: !filtre }" @click="filtre = ''">Tous <b>{{ engins?.length || 0 }}</b></button>

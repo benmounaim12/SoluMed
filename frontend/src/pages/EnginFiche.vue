@@ -1,4 +1,5 @@
 <script setup>
+import BoutonGps from '../components/BoutonGps.vue';
 // Fiche d'un engin du parc : informations, tarifs, contrats, réparations et rentabilité.
 import { ref, reactive, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -49,6 +50,7 @@ const TARIFS = [['tarif_jour', 'Tarif jour HT'], ['tarif_mois', 'Tarif mois HT']
           <div v-if="e.statut === 'atelier'" class="sub">À l'atelier — <router-link :to="'/atelier/' + e.ordre_id" class="mono">{{ e.ordre_numero }}</router-link></div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <BoutonGps />
           <router-link v-if="e.statut === 'disponible' && can('location', 'creer')" class="btn amber" :to="{ path: '/locations/nouveau', query: { engin: e.id } }">Louer cet engin</router-link>
           <router-link v-if="e.statut !== 'loue' && e.statut !== 'atelier' && can('atelier', 'creer')" class="btn ghost" :to="{ path: '/atelier/nouveau', query: { engin: e.id } }">Envoyer à l'atelier</router-link>
           <button v-if="can('parc', 'modifier') && !edition" class="btn ghost" @click="edition = true">Modifier</button>

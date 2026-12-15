@@ -1,4 +1,5 @@
 <script setup>
+import BoutonGps from '../components/BoutonGps.vue';
 // Flotte et référentiels des voyages : matériaux, camions, chauffeurs, tarifs négociés, gasoil, relevé des carrières.
 import { ref, reactive, computed, watch, onMounted } from 'vue';
 import Modal from '../components/Modal.vue';
@@ -57,7 +58,8 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
   <div class="page active">
     <div class="page-head">
       <div><h1>Flotte et matériaux</h1><div class="sub">Camions, chauffeurs, matériaux et leurs prix, tarifs négociés par client, gasoil et achats aux carrières.</div></div>
-      <div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <BoutonGps v-if="['camions', 'gasoil'].includes(vue)" />
         <button v-if="vue === 'gasoil' && can('voyages', 'creer')" class="btn amber" @click="nouveau('gasoil')"><Icone nom="plus" :taille="17" /> Plein de gasoil</button>
         <button v-else-if="vue === 'tarifs' && can('voyages', 'modifier')" class="btn amber" @click="nouveau('tarifs')"><Icone nom="plus" :taille="17" /> Tarif</button>
         <button v-else-if="['materiaux', 'camions', 'chauffeurs'].includes(vue) && can('flotte', 'creer')" class="btn amber" @click="nouveau(vue)"><Icone nom="plus" :taille="17" /> {{ TITRES[vue] }}</button>

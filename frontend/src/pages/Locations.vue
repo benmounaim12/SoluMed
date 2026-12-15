@@ -1,4 +1,5 @@
 <script setup>
+import BoutonGps from '../components/BoutonGps.vue';
 // Location d'engins : contrats en cours (retards en évidence), à sortir, rendus ; cautions en cours.
 import { ref, watch, computed } from 'vue';
 import { useRouter } from 'vue-router';
@@ -33,7 +34,8 @@ const joursRestants = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(au
   <div class="page active">
     <div class="page-head">
       <div><h1>Location d'engins</h1><div class="sub">Contrats : sortie de l'engin, facturation par période, retour avec compteur et carburant, caution.</div></div>
-      <div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <BoutonGps />
         <router-link v-if="can('parc', 'voir')" class="btn ghost" to="/parc"><Icone nom="parc" :taille="17" /> Parc d'engins</router-link>
         <router-link v-if="can('location', 'creer')" class="btn amber" to="/locations/nouveau"><Icone nom="plus" :taille="17" /> Nouveau contrat</router-link>
       </div>

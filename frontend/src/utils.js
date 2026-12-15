@@ -93,3 +93,6 @@ export function redimensionner(fichier, max = 1200, png = false) {
 }
 export const photoEngin = (e) => (e?.photo_maj ? `/api/engins/${e.id}/photo?v=${encodeURIComponent(e.photo_maj)}` : null);
 export const logoMarque = (e) => (e?.logo_maj && e.marque ? `/api/marques-engin/${encodeURIComponent(e.marque.trim().toLowerCase())}/logo?v=${encodeURIComponent(e.logo_maj)}` : null);
+
+// Plateforme de suivi GPS des camions et engins (Allo GPS, serveur S4)
+export const GPS_URL = 'https://s4.allogps.com';

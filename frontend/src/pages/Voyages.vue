@@ -1,4 +1,5 @@
 <script setup>
+import BoutonGps from '../components/BoutonGps.vue';
 // Voyages de tout-venant : saisie rapide des bons de livraison, journée et mois, facture mensuelle par client, marges.
 import { ref, reactive, computed, watch, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
@@ -87,7 +88,8 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
   <div class="page active">
     <div class="page-head">
       <div><h1>Voyages de tout-venant</h1><div class="sub">Bons de livraison : camion, chauffeur, matériau, quantité. Facture mensuelle récapitulative par client.</div></div>
-      <div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <BoutonGps />
         <button v-if="can('voyages', 'exporter')" class="btn ghost" @click="exporter">Exporter</button>
         <button v-if="can('voyages', 'valider') && can('ventes', 'creer')" class="btn ghost" @click="ouvrirFacture">Facture mensuelle</button>
         <button v-if="can('voyages', 'creer')" class="btn amber" @click="ouvrir()"><Icone nom="plus" :taille="17" /> Nouveau voyage</button>
