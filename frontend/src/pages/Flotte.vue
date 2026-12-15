@@ -3,6 +3,7 @@ import BoutonGps from '../components/BoutonGps.vue';
 // Flotte et référentiels des voyages : matériaux, camions, chauffeurs, tarifs négociés, gasoil, relevé des carrières.
 import { ref, reactive, computed, watch, onMounted } from 'vue';
 import Modal from '../components/Modal.vue';
+import ImportGps from '../components/ImportGps.vue';
 import Icone from '../components/Icone.vue';
 import { api, qs } from '../api.js';
 import { can, notify, confirmDialog } from '../store.js';
@@ -10,6 +11,7 @@ import { useQueryParam } from '../composables.js';
 import { fmt, qte, fdate, today, MODES_VOYAGE } from '../utils.js';
 
 const onglet = useQueryParam('onglet');
+const importGps = ref(false);
 const ONGLETS = computed(() => [['materiaux', 'Matériaux'], ['camions', 'Camions'], ['chauffeurs', 'Chauffeurs'], ['tarifs', 'Tarifs clients'], ['gasoil', 'Gasoil'],
   ...(can('prix_achat', 'voir') ? [['carrieres', 'Carrières']] : [])]);
 const vue = computed(() => onglet.value || 'materiaux');
@@ -60,6 +62,7 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
       <div><h1>Flotte et matériaux</h1><div class="sub">Camions, chauffeurs, matériaux et leurs prix, tarifs négociés par client, gasoil et achats aux carrières.</div></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <BoutonGps v-if="['camions', 'gasoil'].includes(vue)" />
+        <button v-if="vue === 'camions' && can('flotte', 'creer')" class="btn ghost" @click="importGps = true">Importer depuis Allo GPS</button>
         <button v-if="vue === 'gasoil' && can('voyages', 'creer')" class="btn amber" @click="nouveau('gasoil')"><Icone nom="plus" :taille="17" /> Plein de gasoil</button>
         <button v-else-if="vue === 'tarifs' && can('voyages', 'modifier')" class="btn amber" @click="nouveau('tarifs')"><Icone nom="plus" :taille="17" /> Tarif</button>
         <button v-else-if="['materiaux', 'camions', 'chauffeurs'].includes(vue) && can('flotte', 'creer')" class="btn amber" @click="nouveau(vue)"><Icone nom="plus" :taille="17" /> {{ TITRES[vue] }}</button>
@@ -77,12 +80,13 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
         <tr v-if="!materiaux.length"><td colspan="7" class="empty-state">Ajoute les matériaux livrés (tout-venant 0/31,5, sable, gravette…) avec leurs prix.</td></tr></tbody></table></div></div>
 
     <div v-if="vue === 'camions'" class="card"><div class="tablewrap"><table>
-      <thead><tr><th>Code</th><th>Immatriculation</th><th>Marque</th><th class="num">Capacité</th><th>Chauffeur habituel</th><th>Propriété</th><th></th></tr></thead>
-      <tbody><tr v-for="c in camions" :key="c.id" :style="c.actif ? '' : 'opacity:.5'"><td class="mono"><b>{{ c.code }}</b></td><td class="mono">{{ c.immatriculation }}</td><td>{{ c.marque || '—' }}</td>
+      <thead><tr><th>Code</th><th>Immatriculation</th><th>Marque</th><th class="num">Kilométrage</th><th class="num">Capacité</th><th>Chauffeur habituel</th><th>Propriété</th><th></th></tr></thead>
+      <tbody><tr v-for="c in camions" :key="c.id" :style="c.actif ? '' : 'opacity:.5'"><td class="mono"><b>{{ c.code }}</b></td><td class="mono">{{ c.immatriculation }}<span v-if="c.gps_id" class="pill green" style="margin-left:6px" title="Relié au boîtier Allo GPS">GPS</span></td><td>{{ c.marque || '—' }}</td>
+        <td class="num">{{ c.compteur_km != null ? qte(c.compteur_km) + ' km' : '—' }}</td>
         <td class="num">{{ c.capacite_m3 ? qte(c.capacite_m3) + ' m³' : '' }}{{ c.capacite_t ? ' · ' + qte(c.capacite_t) + ' t' : '' }}</td><td>{{ c.chauffeur_nom || '—' }}</td>
         <td>{{ c.sous_traitant ? 'Sous-traitant : ' + c.sous_traitant : 'Société' }}<span v-if="c.sous_traitant && couts && c.cout_voyage_st" class="sub-note"> · {{ fmt(c.cout_voyage_st) }} / voyage</span></td>
         <td><button v-if="can('flotte', 'modifier')" class="link-btn" @click="modifier('camions', c)">modifier</button></td></tr>
-        <tr v-if="!camions.length"><td colspan="7" class="empty-state">Aucun camion.</td></tr></tbody></table></div></div>
+        <tr v-if="!camions.length"><td colspan="8" class="empty-state">Aucun camion. Importez-les depuis Allo GPS ou ajoutez-les un par un.</td></tr></tbody></table></div></div>
 
     <div v-if="vue === 'chauffeurs'" class="card"><div class="tablewrap"><table>
       <thead><tr><th>Chauffeur</th><th>Téléphone</th><th>CIN</th><th>Permis</th><th class="num">Prime / voyage</th><th></th></tr></thead>
@@ -115,6 +119,7 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
           <tr v-if="!releve.lignes.length"><td colspan="6" class="empty-state">Aucun voyage sur la période.</td></tr></tbody></table></div>
       <div class="sub-note" style="padding:8px 16px">À comparer avec la facture de la carrière (quantités × prix d'achat du matériau ou saisi sur le bon).</div></div>
 
+    <ImportGps v-if="importGps" @close="importGps = false" @done="charger" />
     <Modal v-if="ed" :title="(ed.id ? 'Modifier — ' : 'Nouveau — ') + TITRES[ed.table]" :on-submit="enregistrer" @close="ed = null">
       <template v-if="ed.table === 'materiaux'">
         <div class="field-row"><label>Code</label><input v-model="ed.code" required maxlength="30" placeholder="TV-0315"></div>

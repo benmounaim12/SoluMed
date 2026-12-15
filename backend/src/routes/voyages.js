@@ -72,6 +72,49 @@ for (const [table, R] of Object.entries(REF)) {
   }));
 }
 
+// ---------------------------------------------------------------- Import des camions depuis Allo GPS
+// Lignes collées depuis la plateforme GPS (analysées côté navigateur) : immatriculation, marque/modèle, identifiant du boîtier, kilométrage.
+// Rapprochement par immatriculation (sans espaces ni tirets) ; simulation d'abord, puis import des lignes cochées.
+const cleImmat = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+voyagesRouter.post('/camions/import-gps', need('flotte', 'creer'), wrap(async (req, res) => {
+  const lignes = req.body?.lignes;
+  if (!Array.isArray(lignes) || !lignes.length || lignes.length > 300) throw bad('Aucune ligne à importer.');
+  const propres = lignes.map((l) => ({ immatriculation: str(l.immatriculation, 30), marque: str(l.marque, 60), gps_id: l.gps_id ? str(String(l.gps_id), 40) : null,
+    compteur_km: l.compteur_km == null || l.compteur_km === '' ? null : num(l.compteur_km, 'Kilométrage') }));
+  if (propres.some((l) => !l.immatriculation || cleImmat(l.immatriculation).length < 4)) throw bad('Immatriculation manquante ou invalide.');
+  const vues = new Set();
+  for (const l of propres) { const k = cleImmat(l.immatriculation); if (vues.has(k)) throw bad(`Immatriculation en double : ${l.immatriculation}.`); vues.add(k); }
+  const existants = (await q('SELECT id, code, immatriculation, marque, gps_id, compteur_km FROM camions')).rows;
+  const parImmat = new Map(existants.map((c) => [cleImmat(c.immatriculation), c]));
+  const plan = propres.map((l) => {
+    const c = parImmat.get(cleImmat(l.immatriculation));
+    if (!c) return { ...l, action: 'creer' };
+    const change = (l.marque && !c.marque) || (l.gps_id && l.gps_id !== c.gps_id) || (l.compteur_km != null && Number(l.compteur_km) !== Number(c.compteur_km));
+    return { ...l, action: change ? 'completer' : 'identique', camion: { id: c.id, code: c.code, marque: c.marque } };
+  });
+  if (req.body.simulation) return res.json({ plan });
+  const bilan = await tx(async (cl) => {
+    // Codes CAM-NN à la suite des codes existants
+    let n = existants.reduce((m, c) => Math.max(m, Number((/^CAM-(\d+)$/i.exec(c.code) || [])[1] || 0)), 0);
+    const out = { crees: 0, completes: 0 };
+    for (const l of plan) {
+      if (l.action === 'creer') {
+        n += 1;
+        await cl.query('INSERT INTO camions (code, immatriculation, marque, gps_id, compteur_km) VALUES ($1,$2,$3,$4,$5)',
+          [`CAM-${String(n).padStart(2, '0')}`, l.immatriculation, l.marque, l.gps_id, l.compteur_km]);
+        out.crees += 1;
+      } else if (l.action === 'completer') {
+        await cl.query(`UPDATE camions SET marque = COALESCE(marque, $2), gps_id = COALESCE($3, gps_id), compteur_km = COALESCE($4, compteur_km) WHERE id = $1`,
+          [l.camion.id, l.marque, l.gps_id, l.compteur_km]);
+        out.completes += 1;
+      }
+    }
+    return out;
+  });
+  await journaliser(req.ctx, { action: 'creation', entite: 'camions', libelle: `Import Allo GPS : ${bilan.crees} camion(s) créé(s), ${bilan.completes} complété(s)` });
+  res.json(bilan);
+}));
+
 // ---------------------------------------------------------------- Tarifs négociés par client
 voyagesRouter.get('/tarifs-voyage', lecture, wrap(async (req, res) => {
   const p = [], w = [];

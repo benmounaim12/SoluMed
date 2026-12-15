@@ -284,3 +284,21 @@ test("connexion directe depuis JIM Cockpit : laissez-passer signé, lié au doma
   delete process.env.GROUPE_TOKEN;
   assert.equal((await fetch(url(jeton("gerant@exemple.ma")), { redirect: "manual" })).status, 400, "désactivé sans GROUPE_TOKEN");
 });
+
+test("import des camions depuis Allo GPS : simulation, création, complément, rapprochement par immatriculation", async () => {
+  const g = await login("gerant@exemple.ma");
+  const lignes = [{ immatriculation: "35223-D-40", marque: "VOLVO 400", gps_id: "354002395701335" }, { immatriculation: "970601 WW", marque: "SITRAK C7 H440", compteur_km: 4141.6 }];
+  const sim = await g.post("/api/camions/import-gps", { lignes, simulation: true });
+  assert.equal(sim.status, 200, JSON.stringify(sim.body));
+  assert.deepEqual(sim.body.plan.map((l) => l.action), ["creer", "creer"]);
+  const r = await g.post("/api/camions/import-gps", { lignes });
+  assert.equal(r.body.crees, 2);
+  // même immatriculation écrite autrement : reconnue, complétée (kilométrage), pas de doublon
+  const r2 = await g.post("/api/camions/import-gps", { lignes: [{ immatriculation: "35223 D 40", compteur_km: 352345.92 }], simulation: true });
+  assert.equal(r2.body.plan[0].action, "completer");
+  assert.equal((await g.post("/api/camions/import-gps", { lignes: [{ immatriculation: "35223 D 40", compteur_km: 352345.92 }] })).body.completes, 1);
+  const cams = (await g.get("/api/camions?tous=1")).body;
+  const c = cams.find((x) => x.immatriculation === "35223-D-40");
+  assert.equal(c.gps_id, "354002395701335"); assert.equal(Number(c.compteur_km), 352345.92); assert.match(c.code, /^CAM-\d+$/);
+  assert.equal((await g.post("/api/camions/import-gps", { lignes: [lignes[0], { ...lignes[0] }] })).status, 400, "doublon refusé");
+});
