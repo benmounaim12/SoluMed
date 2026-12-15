@@ -12,6 +12,14 @@ import { fmt, qte, fdate, today, MODES_VOYAGE } from '../utils.js';
 
 const onglet = useQueryParam('onglet');
 const importGps = ref(false);
+// Dernier signal du boîtier GPS : en ligne, il y a x h / x j (alerte au-delà de 48 h sans signal)
+function signal(c) {
+  const h = c.gps_signal_heures;
+  if (h == null) return 'signal inconnu';
+  if (h < 1) return 'signal récent';
+  if (h < 48) return `signal il y a ${h} h`;
+  return `aucun signal depuis ${Math.floor(h / 24)} j`;
+}
 const ONGLETS = computed(() => [['materiaux', 'Matériaux'], ['camions', 'Camions'], ['chauffeurs', 'Chauffeurs'], ['tarifs', 'Tarifs clients'], ['gasoil', 'Gasoil'],
   ...(can('prix_achat', 'voir') ? [['carrieres', 'Carrières']] : [])]);
 const vue = computed(() => onglet.value || 'materiaux');
@@ -80,15 +88,19 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
         <tr v-if="!materiaux.length"><td colspan="7" class="empty-state">Ajoute les matériaux livrés (tout-venant 0/31,5, sable, gravette…) avec leurs prix.</td></tr></tbody></table></div></div>
 
     <div v-if="vue === 'camions'" class="card"><div class="tablewrap"><table>
-      <thead><tr><th>Code</th><th>Immatriculation</th><th>Marque</th><th class="num">Kilométrage</th><th class="num">Capacité</th><th>Chauffeur habituel</th><th>Propriété</th><th></th></tr></thead>
+      <thead><tr><th>Code</th><th>Immatriculation</th><th>Marque</th><th>Boîtier GPS</th><th class="num">Kilométrage</th><th class="num">Capacité</th><th>Chauffeur habituel</th><th>Propriété</th><th></th></tr></thead>
       <tbody><tr v-for="c in camions" :key="c.id" :style="c.actif ? '' : 'opacity:.5'"><td class="mono"><b>{{ c.code }}</b></td><td class="mono">{{ c.immatriculation }}<span v-if="c.gps_id" class="pill green" style="margin-left:6px" title="Relié au boîtier Allo GPS">GPS</span>
           <BoutonGps v-if="c.gps_id || c.lien_gps" compact :vehicule="c" style="margin-left:4px" />
           <router-link v-if="c.engin_id" :to="'/parc/' + c.engin_id" class="pill" :class="c.en_location ? 'amber' : 'muted'" style="margin-left:4px;text-decoration:none" title="Aussi au parc de location">{{ c.en_location ? 'En location' : 'Parc location' }}</router-link></td><td>{{ c.marque || '—' }}</td>
+        <td><template v-if="c.gps_id">
+            <div :class="{ 'gps-alerte': c.gps_signal_heures > 48 }" :title="'Dernier signal reçu le ' + (c.gps_signal_txt || '—')">{{ signal(c) }}</div>
+            <div v-if="c.gps_expire_le" class="sub-note" :class="{ 'gps-alerte': c.gps_expire_jours <= 30 }">abonnement {{ c.gps_expire_jours < 0 ? 'expiré le ' : 'jusqu\'au ' }}{{ fdate(c.gps_expire_le) }}</div>
+          </template><span v-else class="sub-note">—</span></td>
         <td class="num">{{ c.compteur_km != null ? qte(c.compteur_km) + ' km' : '—' }}</td>
         <td class="num">{{ c.capacite_m3 ? qte(c.capacite_m3) + ' m³' : '' }}{{ c.capacite_t ? ' · ' + qte(c.capacite_t) + ' t' : '' }}</td><td>{{ c.chauffeur_nom || '—' }}</td>
         <td>{{ c.sous_traitant ? 'Sous-traitant : ' + c.sous_traitant : 'Société' }}<span v-if="c.sous_traitant && couts && c.cout_voyage_st" class="sub-note"> · {{ fmt(c.cout_voyage_st) }} / voyage</span></td>
         <td><button v-if="can('flotte', 'modifier')" class="link-btn" @click="modifier('camions', c)">modifier</button></td></tr>
-        <tr v-if="!camions.length"><td colspan="8" class="empty-state">Aucun camion. Importez-les depuis Allo GPS ou ajoutez-les un par un.</td></tr></tbody></table></div></div>
+        <tr v-if="!camions.length"><td colspan="9" class="empty-state">Aucun camion. Importez-les depuis Allo GPS ou ajoutez-les un par un.</td></tr></tbody></table></div></div>
 
     <div v-if="vue === 'chauffeurs'" class="card"><div class="tablewrap"><table>
       <thead><tr><th>Chauffeur</th><th>Téléphone</th><th>CIN</th><th>Permis</th><th class="num">Prime / voyage</th><th></th></tr></thead>
@@ -173,3 +185,5 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
     </Modal>
   </div>
 </template>
+
+<style scoped>.gps-alerte { color: #B42318; font-weight: 600; }</style>

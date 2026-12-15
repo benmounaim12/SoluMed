@@ -48,6 +48,9 @@ const REF = {
     },
     // Un camion de la société peut aussi être au parc de location : on indique sa fiche engin et s'il est loué en ce moment
     sel: `SELECT c.*, ch.nom AS chauffeur_nom, eg.id AS engin_id, eg.code AS engin_code,
+        to_char(c.gps_dernier_signal, 'DD/MM/YYYY HH24:MI') AS gps_signal_txt,
+        round(extract(epoch FROM ((now() AT TIME ZONE 'Africa/Casablanca') - c.gps_dernier_signal)) / 3600)::int AS gps_signal_heures,
+        (c.gps_expire_le - current_date)::int AS gps_expire_jours,
         EXISTS (SELECT 1 FROM contrats_location cl WHERE cl.engin_id = eg.id AND cl.statut = 'en_cours') AS en_location
       FROM camions c LEFT JOIN chauffeurs ch ON ch.id = c.chauffeur_id LEFT JOIN engins eg ON eg.camion_id = c.id`, ordre: 'c.actif DESC, c.code', alias: 'c',
   },
@@ -83,17 +86,23 @@ const cleImmat = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 voyagesRouter.post('/camions/import-gps', need('flotte', 'creer'), wrap(async (req, res) => {
   const lignes = req.body?.lignes;
   if (!Array.isArray(lignes) || !lignes.length || lignes.length > 300) throw bad('Aucune ligne à importer.');
+  const dateOk = (v) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
   const propres = lignes.map((l) => ({ immatriculation: str(l.immatriculation, 30), marque: str(l.marque, 60), gps_id: l.gps_id ? str(String(l.gps_id), 40) : null,
-    compteur_km: l.compteur_km == null || l.compteur_km === '' ? null : num(l.compteur_km, 'Kilométrage') }));
+    compteur_km: l.compteur_km == null || l.compteur_km === '' ? null : num(l.compteur_km, 'Kilométrage'),
+    gps_dernier_signal: l.gps_dernier_signal && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/.test(l.gps_dernier_signal) ? l.gps_dernier_signal.replace('T', ' ') : null,
+    gps_installe_le: dateOk(l.gps_installe_le), gps_expire_le: dateOk(l.gps_expire_le) }));
   if (propres.some((l) => !l.immatriculation || cleImmat(l.immatriculation).length < 4)) throw bad('Immatriculation manquante ou invalide.');
   const vues = new Set();
   for (const l of propres) { const k = cleImmat(l.immatriculation); if (vues.has(k)) throw bad(`Immatriculation en double : ${l.immatriculation}.`); vues.add(k); }
-  const existants = (await q('SELECT id, code, immatriculation, marque, gps_id, compteur_km FROM camions')).rows;
+  const existants = (await q(`SELECT id, code, immatriculation, marque, gps_id, compteur_km, to_char(gps_dernier_signal, 'YYYY-MM-DD HH24:MI:SS') AS gps_dernier_signal,
+    to_char(gps_installe_le, 'YYYY-MM-DD') AS gps_installe_le, to_char(gps_expire_le, 'YYYY-MM-DD') AS gps_expire_le FROM camions`)).rows;
   const parImmat = new Map(existants.map((c) => [cleImmat(c.immatriculation), c]));
   const plan = propres.map((l) => {
     const c = parImmat.get(cleImmat(l.immatriculation));
     if (!c) return { ...l, action: 'creer' };
-    const change = (l.marque && !c.marque) || (l.gps_id && l.gps_id !== c.gps_id) || (l.compteur_km != null && Number(l.compteur_km) !== Number(c.compteur_km));
+    const diff = (k) => l[k] && String(l[k]).slice(0, 16) !== String(c[k] || '').slice(0, 16);
+    const change = (l.marque && !c.marque) || (l.gps_id && l.gps_id !== c.gps_id) || (l.compteur_km != null && Number(l.compteur_km) !== Number(c.compteur_km))
+      || diff('gps_dernier_signal') || diff('gps_installe_le') || diff('gps_expire_le');
     return { ...l, action: change ? 'completer' : 'identique', camion: { id: c.id, code: c.code, marque: c.marque } };
   });
   if (req.body.simulation) return res.json({ plan });
@@ -104,12 +113,13 @@ voyagesRouter.post('/camions/import-gps', need('flotte', 'creer'), wrap(async (r
     for (const l of plan) {
       if (l.action === 'creer') {
         n += 1;
-        await cl.query('INSERT INTO camions (code, immatriculation, marque, gps_id, compteur_km) VALUES ($1,$2,$3,$4,$5)',
-          [`CAM-${String(n).padStart(2, '0')}`, l.immatriculation, l.marque, l.gps_id, l.compteur_km]);
+        await cl.query('INSERT INTO camions (code, immatriculation, marque, gps_id, compteur_km, gps_dernier_signal, gps_installe_le, gps_expire_le) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+          [`CAM-${String(n).padStart(2, '0')}`, l.immatriculation, l.marque, l.gps_id, l.compteur_km, l.gps_dernier_signal, l.gps_installe_le, l.gps_expire_le]);
         out.crees += 1;
       } else if (l.action === 'completer') {
-        await cl.query(`UPDATE camions SET marque = COALESCE(marque, $2), gps_id = COALESCE($3, gps_id), compteur_km = COALESCE($4, compteur_km) WHERE id = $1`,
-          [l.camion.id, l.marque, l.gps_id, l.compteur_km]);
+        await cl.query(`UPDATE camions SET marque = COALESCE(marque, $2), gps_id = COALESCE($3, gps_id), compteur_km = COALESCE($4, compteur_km),
+            gps_dernier_signal = COALESCE($5, gps_dernier_signal), gps_installe_le = COALESCE($6, gps_installe_le), gps_expire_le = COALESCE($7, gps_expire_le) WHERE id = $1`,
+          [l.camion.id, l.marque, l.gps_id, l.compteur_km, l.gps_dernier_signal, l.gps_installe_le, l.gps_expire_le]);
         out.completes += 1;
       }
     }

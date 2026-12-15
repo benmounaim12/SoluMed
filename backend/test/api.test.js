@@ -297,8 +297,10 @@ test("import des camions depuis Allo GPS : simulation, création, complément, r
   const r2 = await g.post("/api/camions/import-gps", { lignes: [{ immatriculation: "35223 D 40", compteur_km: 352345.92 }], simulation: true });
   assert.equal(r2.body.plan[0].action, "completer");
   assert.equal((await g.post("/api/camions/import-gps", { lignes: [{ immatriculation: "35223 D 40", compteur_km: 352345.92 }] })).body.completes, 1);
+  assert.equal((await g.post("/api/camions/import-gps", { lignes: [{ immatriculation: "35223-D-40", gps_dernier_signal: "2026-12-15 18:26:56", gps_installe_le: "2026-10-01", gps_expire_le: "2027-10-01" }] })).body.completes, 1);
   const cams = (await g.get("/api/camions?tous=1")).body;
   const c = cams.find((x) => x.immatriculation === "35223-D-40");
-  assert.equal(c.gps_id, "354002395701335"); assert.equal(Number(c.compteur_km), 352345.92); assert.match(c.code, /^CAM-\d+$/);
+  assert.equal(c.gps_id, "354002395701335"); assert.equal(Number(c.compteur_km), 352345.92);
+  assert.equal(c.gps_signal_txt, "15/12/2026 18:26"); assert.ok(c.gps_expire_jours > 0); assert.match(c.code, /^CAM-\d+$/);
   assert.equal((await g.post("/api/camions/import-gps", { lignes: [lignes[0], { ...lignes[0] }] })).status, 400, "doublon refusé");
 });

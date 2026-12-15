@@ -5,7 +5,7 @@ import { ref, computed } from 'vue';
 import Modal from './Modal.vue';
 import { api } from '../api.js';
 import { notify } from '../store.js';
-import { qte } from '../utils.js';
+import { qte, fdate } from '../utils.js';
 
 const emit = defineEmits(['close', 'done']);
 const texte = ref(''), plan = ref(null), coches = ref({}), erreur = ref('');
@@ -17,14 +17,26 @@ function analyserTexte(t) {
   const lignes = t.replace(/\r/g, '').split('\n');
   const out = new Map();
   let courant = null;
-  lignes.forEach((brute, i) => {
+  const iso = (d) => { const x = /(\d{2})\/(\d{2})\/(\d{4})/.exec(d || ''); return x ? `${x[3]}-${x[2]}-${x[1]}` : null; };
+  lignes.forEach((ligne, i) => {
+    // Liste des boîtiers : « IMEI: 354… <tab> 35223-D-40 VOLVO 400 », puis « DSR: 15/12/2026 18:26:56 <tab> installé le <tab> expire le »
+    const imei = /^\s*IMEI\s*:\s*(\d{6,})\s*(.*)$/i.exec(ligne);
+    const brute = imei ? imei[2] : ligne;
+    const dsr = /^\s*DSR\s*:\s*(\d{2}\/\d{2}\/\d{4})\s+(\d{2}:\d{2}(?::\d{2})?)\s+(\d{2}\/\d{2}\/\d{4})?\s*(\d{2}\/\d{2}\/\d{4})?/i.exec(ligne);
+    if (dsr && courant) {
+      courant.gps_dernier_signal = `${iso(dsr[1])} ${dsr[2].length === 5 ? dsr[2] + ':00' : dsr[2]}`;
+      if (dsr[3]) courant.gps_installe_le = iso(dsr[3]);
+      if (dsr[4]) courant.gps_expire_le = iso(dsr[4]);
+      return;
+    }
     const m = RE_VEHICULE.exec(brute);
     if (m) {
       const immat = m[1].replace(/\s+/g, ' ').replace(/\s*-\s*/g, '-').toUpperCase();
       const reste = m[2].split('\t')[0].replace(/\[.*$/, '').replace(/\s+\d+\s+\d+\s*$/, '').trim();
       const gps = /(?:documents_details|attach_device)\/(\d{6,})/.exec(brute);
       const k = cle(immat);
-      courant = out.get(k) || { immatriculation: immat, marque: '', gps_id: null, compteur_km: null };
+      courant = out.get(k) || { immatriculation: immat, marque: '', gps_id: null, compteur_km: null, gps_dernier_signal: null, gps_installe_le: null, gps_expire_le: null };
+      if (imei) courant.gps_id = imei[1];
       if (reste && !courant.marque) courant.marque = reste.slice(0, 60);
       if (gps) courant.gps_id = gps[1];
       out.set(k, courant);
@@ -53,7 +65,8 @@ async function analyser() {
 }
 async function importer() {
   const lignes = plan.value.filter((l) => coches.value[l.immatriculation] && l.action !== 'identique')
-    .map(({ immatriculation, marque, gps_id, compteur_km }) => ({ immatriculation, marque, gps_id, compteur_km }));
+    .map(({ immatriculation, marque, gps_id, compteur_km, gps_dernier_signal, gps_installe_le, gps_expire_le }) =>
+      ({ immatriculation, marque, gps_id, compteur_km, gps_dernier_signal, gps_installe_le, gps_expire_le }));
   if (!lignes.length) throw new Error('Aucune ligne cochée à importer.');
   const r = await api.post('/camions/import-gps', { lignes });
   notify(`${r.crees} camion(s) créé(s), ${r.completes} complété(s).`);
@@ -76,7 +89,7 @@ const LIBELLES = { creer: 'Nouveau camion', completer: 'Compléter', identique: 
         <thead><tr><th></th><th>Immatriculation</th><th>Marque / modèle</th><th>Boîtier GPS</th><th class="num">Kilométrage</th><th>Action</th></tr></thead>
         <tbody><tr v-for="l in plan" :key="l.immatriculation" :style="l.action === 'identique' ? 'opacity:.55' : ''">
           <td><input v-model="coches[l.immatriculation]" type="checkbox" :disabled="l.action === 'identique'" :aria-label="'Importer ' + l.immatriculation"></td>
-          <td class="mono"><b>{{ l.immatriculation }}</b></td><td>{{ l.marque || '—' }}</td><td class="mono">{{ l.gps_id || '—' }}</td>
+          <td class="mono"><b>{{ l.immatriculation }}</b></td><td>{{ l.marque || '—' }}</td><td class="mono">{{ l.gps_id || '—' }}<div v-if="l.gps_expire_le" class="sub-note">abonnement jusqu'au {{ fdate(l.gps_expire_le) }}</div></td>
           <td class="num">{{ l.compteur_km != null ? qte(l.compteur_km) + ' km' : '—' }}</td>
           <td><span class="pill" :class="l.action === 'creer' ? 'green' : l.action === 'completer' ? 'amber' : 'muted'">{{ LIBELLES[l.action] }}</span>
             <span v-if="l.camion" class="sub-note"> {{ l.camion.code }}</span></td></tr></tbody>
