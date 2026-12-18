@@ -42,6 +42,7 @@ export const ICONES = {
   locations: '<path d="M3 17h11v-5H8l-2-4H3zM14 15h3l3-6 2 1"/><circle cx="6" cy="18" r="2"/><circle cx="12" cy="18" r="2"/><path d="M15 4h6M18 1v6"/>',
   atelier: '<path d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>',
   parc: '<path d="M3 17h11v-5H8l-2-4H3zM14 15h3l3-6 2 1"/><circle cx="6" cy="18" r="2"/><circle cx="12" cy="18" r="2"/>',
+  caisse: '<path d="M4 4h16v6H4z"/><path d="M8 7h4"/><path d="M3 10h18l-1 10H4z"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 17h8"/>',
   banque: '<path d="M3 10l9-6 9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>',
   voyages: '<path d="M2 16V8h11v8M13 11h4l4 4v1h-8"/><circle cx="6" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/><path d="M4 8l3-4h4l2 4"/>',
   flotte: '<path d="M3 17h11v-5H8l-2-4H3zM14 15h3l3-6 2 1"/><circle cx="6" cy="18" r="2"/><circle cx="12" cy="18" r="2"/>',

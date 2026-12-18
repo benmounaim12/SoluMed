@@ -3,7 +3,7 @@ import { forbidden } from './util.js';
 
 // Solution Med : pas de comptoir, de stock ni d'atelier (code conservé, droits retirés)
 export const MODULES = ['tableau_de_bord', 'clients', 'fournisseurs', 'ventes', 'reglements',
-  'voyages', 'flotte', 'location', 'parc', 'banque', 'rapports', 'prix_achat', 'derogations', 'journal', 'parametres', 'utilisateurs', 'roles'];
+  'voyages', 'flotte', 'location', 'parc', 'banque', 'caisse', 'rapports', 'prix_achat', 'derogations', 'journal', 'parametres', 'utilisateurs', 'roles'];
 export const ACTIONS = ['voir', 'creer', 'modifier', 'valider', 'supprimer', 'exporter'];
 
 // Charge l'utilisateur, son rôle et ses droits à chaque requête :

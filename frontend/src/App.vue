@@ -25,7 +25,7 @@ watch(() => state.me, (me) => {
 });
 
 // Menu horizontal : libellé + pictogramme ; l'administration en pictogrammes seuls à droite
-const MENU = [['accueil', 'Accueil'], ['voyages', 'Voyages'], ['locations', 'Location'], ['ventes', 'Ventes'], ['reglements', 'Règlements'], ['banque', 'Banque'], ['clients', 'Clients'], ['flotte', 'Flotte'],
+const MENU = [['accueil', 'Accueil'], ['voyages', 'Voyages'], ['locations', 'Location'], ['ventes', 'Ventes'], ['reglements', 'Règlements'], ['banque', 'Banque'], ['caisse', 'Caisse'], ['clients', 'Clients'], ['flotte', 'Flotte'],
   ['fournisseurs', 'Fournisseurs'], ['dashboard', 'Pilotage']];
 const ADMIN = [['parametres', 'Paramètres'], ['utilisateurs', 'Utilisateurs et rôles'], ['journal', "Journal d'activité"]];
 const ACTIF = { voyage: 'voyages', contrat: 'locations', parc: 'locations', engin: 'locations', ordre: 'atelier', document_vente: 'ventes', document_achat: 'achats', inventaire: 'stock', releve: 'reglements' };

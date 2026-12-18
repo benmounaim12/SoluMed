@@ -304,3 +304,35 @@ test("import des camions depuis Allo GPS : simulation, création, complément, r
   assert.equal(c.gps_signal_txt, "15/12/2026 18:26"); assert.ok(c.gps_expire_jours > 0); assert.match(c.code, /^CAM-\d+$/);
   assert.equal((await g.post("/api/camions/import-gps", { lignes: [lignes[0], { ...lignes[0] }] })).status, 400, "doublon refusé");
 });
+
+test('registre de caisse : recettes et dépenses, solde courant, catégories, visa, droits', async () => {
+  const g = await login('gerant@exemple.ma'), c = await login('commercial@exemple.ma');
+  const auj = new Date().toISOString().slice(0, 10);
+  const debut = auj.slice(0, 8) + '01';
+  assert.equal((await g.put('/api/caisse/ouverture', { solde: 1000, date: debut })).status, 200);
+  const cats = (await g.get('/api/caisse/categories')).body;
+  const carburant = cats.find((x) => x.libelle === 'Carburant'), encaissement = cats.find((x) => x.libelle === 'Encaissement client');
+  const r1 = await g.post('/api/caisse', { date_ecriture: debut, sens: 'recette', montant: 500, libelle: 'Règlement Ste X', categorie_id: encaissement.id, tiers: 'Ste X' });
+  assert.equal(r1.status, 201, JSON.stringify(r1.body));
+  const r2 = await g.post('/api/caisse', { date_ecriture: auj, sens: 'depense', montant: 300, libelle: 'Gasoil camion', categorie_id: carburant.id, mode: 'especes' });
+  assert.equal(r2.status, 201);
+  assert.equal((await g.post('/api/caisse', { date_ecriture: auj, sens: 'recette', montant: 10, libelle: 'X', categorie_id: carburant.id })).status, 400, 'catégorie de l\'autre sens');
+  assert.equal((await g.post('/api/caisse', { date_ecriture: '2000-01-01', sens: 'recette', montant: 10, libelle: 'X' })).status, 400, 'avant l\'ouverture');
+  let reg = (await g.get(`/api/caisse?du=${debut}&au=${auj}`)).body;
+  assert.equal(reg.solde_actuel, 1200); assert.equal(reg.recettes, 500); assert.equal(reg.depenses, 300);
+  assert.equal(reg.ecritures.at(-1).solde, 1200); assert.equal(reg.a_valider, 2);
+  // droits : le commercial n'a pas accès au registre
+  assert.equal((await c.get('/api/caisse')).status, 403);
+  // visa : une opération validée n'est plus modifiable
+  assert.equal((await g.post('/api/caisse/valider', { ids: [r2.body.id] })).status, 200);
+  assert.equal((await g.put('/api/caisse/' + r2.body.id, { date_ecriture: auj, sens: 'depense', montant: 350, libelle: 'Gasoil' })).status, 400);
+  assert.equal((await g.del('/api/caisse/' + r2.body.id)).status, 400);
+  assert.equal((await g.post(`/api/caisse/${r2.body.id}/devalider`)).status, 200);
+  assert.equal((await g.put('/api/caisse/' + r2.body.id, { date_ecriture: auj, sens: 'depense', montant: 350, libelle: 'Gasoil camion' })).status, 200);
+  reg = (await g.get('/api/caisse')).body;
+  assert.equal(reg.solde_actuel, 1150);
+  assert.equal((await g.del('/api/caisse/' + r1.body.id)).status, 200);
+  // catégorie ajoutée
+  assert.equal((await g.post('/api/caisse/categories', { sens: 'depense', libelle: 'Pourboires' })).status, 201);
+  assert.equal((await g.post('/api/caisse/categories', { sens: 'depense', libelle: 'pourboires' })).status, 400);
+});

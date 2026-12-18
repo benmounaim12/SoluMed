@@ -19,6 +19,7 @@ import { accueilRouter } from './routes/accueil.js';
 import { locationRouter } from './routes/location.js';
 import { atelierRouter } from './routes/atelier.js';
 import { banqueRouter } from './routes/banque.js';
+import { caisseRouter } from './routes/caisse.js';
 import { voyagesRouter } from './routes/voyages.js';
 import { groupeRouter } from './routes/groupe.js';
 import { ssoRouter } from './sso.js';
@@ -44,7 +45,7 @@ export function createApp() {
   app.use('/api/auth', authRouter);
   app.use('/api', groupeRouter, ssoRouter);   // portail du groupe : jeton GROUPE_TOKEN, avant l'authentification par session
   app.use('/api', requireAuth);
-  app.use('/api', adminRouter, catalogueRouter, stockRouter, tiersRouter, ventesRouter, comptoirRouter, reglementsRouter, achatsRouter, accueilRouter, locationRouter, atelierRouter, banqueRouter, voyagesRouter);
+  app.use('/api', adminRouter, catalogueRouter, stockRouter, tiersRouter, ventesRouter, comptoirRouter, reglementsRouter, achatsRouter, accueilRouter, locationRouter, atelierRouter, banqueRouter, voyagesRouter, caisseRouter);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Route inconnue.')));
 
   // Interface Vue compilée (dossier public/), avec repli sur index.html

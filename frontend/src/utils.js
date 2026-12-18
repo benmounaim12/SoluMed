@@ -7,7 +7,7 @@ export const MODULES = [
   ['tableau_de_bord', 'Tableau de bord'], ['clients', 'Clients'], ['fournisseurs', 'Fournisseurs et carrières'],
   ['voyages', 'Voyages de tout-venant (bons de livraison)'], ['flotte', 'Camions, chauffeurs, matériaux, gasoil'],
   ['location', 'Location d\'engins (contrats)'], ['parc', 'Parc d\'engins'],
-  ['ventes', 'Ventes (devis, factures, avoirs)'], ['reglements', 'Règlements'], ['banque', 'Banque et caisse'],
+  ['ventes', 'Ventes (devis, factures, avoirs)'], ['reglements', 'Règlements'], ['banque', 'Banque et caisse'], ['caisse', 'Registre de caisse'],
   ['rapports', 'Rapports'], ['prix_achat', 'Coûts et marges'], ['derogations', 'Dérogations (prix, plafond)'],
   ['journal', "Journal d'activité"], ['parametres', 'Paramètres société'], ['utilisateurs', 'Utilisateurs'], ['roles', 'Rôles et droits'],
 ];
