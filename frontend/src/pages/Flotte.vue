@@ -20,7 +20,7 @@ function signal(c) {
   if (h < 48) return `signal il y a ${h} h`;
   return `aucun signal depuis ${Math.floor(h / 24)} j`;
 }
-const ONGLETS = computed(() => [['materiaux', 'Matériaux'], ['camions', 'Camions'], ['chauffeurs', 'Chauffeurs'], ['tarifs', 'Tarifs clients'], ['gasoil', 'Gasoil'],
+const ONGLETS = computed(() => [['materiaux', 'Matériaux'], ['camions', 'Camions'], ['chauffeurs', 'Chauffeurs'], ...(can('prix_achat', 'voir') ? [['paie', 'Paie chauffeurs']] : []), ['tarifs', 'Tarifs clients'], ['gasoil', 'Gasoil'],
   ...(can('prix_achat', 'voir') ? [['carrieres', 'Carrières']] : [])]);
 const vue = computed(() => onglet.value || 'materiaux');
 const couts = computed(() => can('prix_achat', 'voir'));
@@ -33,8 +33,24 @@ async function charger() {
   if (vue.value === 'tarifs') tarifs.value = await api.get('/tarifs-voyage');
   if (vue.value === 'gasoil') gasoil.value = await api.get('/gasoil' + qs(periode));
   if (vue.value === 'carrieres') releve.value = await api.get('/carrieres/releve' + qs(periode));
+  if (vue.value === 'paie') paie.value = await api.get('/chauffeurs/paie' + qs({ mois: moisPaie.value })).catch((e) => { notify(e.message); return null; });
 }
 watch([vue, () => periode.du, () => periode.au], charger);
+// Paie des chauffeurs : dû (salaire fixe + primes des voyages du mois), versé (dépenses de caisse rattachées), reste
+const paie = ref(null), moisPaie = ref(today().slice(0, 7)), versement = ref(null);
+watch(moisPaie, () => { if (vue.value === 'paie') charger(); });
+const MOIS_NOMS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const libMois = (m) => `${MOIS_NOMS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+const totPaie = computed(() => (paie.value?.chauffeurs || []).reduce((t, c) => ({ du: t.du + c.du, verse: t.verse + Number(c.verse), reste: t.reste + c.reste }), { du: 0, verse: 0, reste: 0 }));
+const versementsDe = (id) => (paie.value?.versements || []).filter((v) => v.chauffeur_id === id);
+function verser(c, type) {
+  versement.value = { chauffeur: c, chauffeur_id: c.id, paie_mois: moisPaie.value, date_ecriture: today(), mode: 'especes', reference: '', remarque: '',
+    montant: type === 'solde' ? Math.max(0, c.reste) : '', libelle: `${type === 'solde' ? 'Salaire' : 'Avance'} ${libMois(moisPaie.value)} — ${c.nom}`, sens: 'depense' };
+}
+async function enregistrerVersement() {
+  const { chauffeur, ...corps } = versement.value; void chauffeur;
+  await api.post('/caisse', corps); notify('Versement enregistré au registre de caisse.'); await charger();
+}
 onMounted(async () => {
   clients.value = (await api.get('/clients').catch(() => [])).filter((c) => c.type !== 'comptoir');
   if (can('fournisseurs', 'voir')) carrieres.value = await api.get('/fournisseurs').catch(() => []);
@@ -46,13 +62,13 @@ onMounted(async () => {
 const ed = ref(null);   // { table, ...champs }
 const nouveau = (table) => {
   const base = { materiaux: { code: '', libelle: '', unite: 'm3', prix_vente_m3: '', prix_achat_m3: '', carriere_id: '', taux_tva: 20, actif: true },
-    camions: { code: '', immatriculation: '', marque: '', capacite_m3: '', capacite_t: '', chauffeur_id: '', sous_traitant: '', cout_voyage_st: '', actif: true, lien_gps: '' },
-    chauffeurs: { nom: '', telephone: '', cin: '', permis: '', prime_voyage: 0, salaire_fixe: 0, actif: true },
+    camions: { code: '', immatriculation: '', marque: '', capacite_m3: '', capacite_t: '', chauffeur_id: '', sous_traitant: '', cout_voyage_st: '', actif: true, lien_gps: '', telephone: '' },
+    chauffeurs: { nom: '', telephone: '', cin: '', permis: '', prime_voyage: 0, salaire_fixe: 0, actif: true, camion_id: '' },
     tarifs: { client_id: '', materiau_id: '', chantier: '', mode: 'voyage', prix: '' },
     gasoil: { camion_id: '', engin_id: '', date: today(), litres: '', montant: '', kilometrage: '', station: '', reference: '' } }[table];
   ed.value = { table, ...base };
 };
-const modifier = (table, x) => { ed.value = { table, ...x, carriere_id: x.carriere_id || '', chauffeur_id: x.chauffeur_id || '' }; };
+const modifier = (table, x) => { ed.value = { table, ...x, carriere_id: x.carriere_id || '', chauffeur_id: x.chauffeur_id || '', ...(table === 'chauffeurs' ? { camion_id: x.camion_id || '' } : {}) }; };
 async function enregistrer() {
   const { table, pieces, ...x } = ed.value;
   const url = { tarifs: '/tarifs-voyage', gasoil: '/gasoil' }[table] || '/' + table;
@@ -111,20 +127,46 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
             <div v-if="c.gps_expire_le" class="sub-note" :class="{ 'gps-alerte': c.gps_expire_jours <= 30 }">abonnement {{ c.gps_expire_jours < 0 ? 'expiré le ' : 'jusqu\'au ' }}{{ fdate(c.gps_expire_le) }}</div>
           </template><span v-else class="sub-note">—</span></td>
         <td class="num">{{ c.compteur_km != null ? qte(c.compteur_km) + ' km' : '—' }}</td>
-        <td class="num">{{ c.capacite_m3 ? qte(c.capacite_m3) + ' m³' : '' }}{{ c.capacite_t ? ' · ' + qte(c.capacite_t) + ' t' : '' }}</td><td>{{ c.chauffeur_nom || '—' }}<div v-if="c.chauffeur_tel" class="sub-note"><a :href="'tel:' + c.chauffeur_tel.replace(/[^+0-9]/g, '')">{{ c.chauffeur_tel }}</a></div></td>
+        <td class="num">{{ c.capacite_m3 ? qte(c.capacite_m3) + ' m³' : '' }}{{ c.capacite_t ? ' · ' + qte(c.capacite_t) + ' t' : '' }}</td><td>{{ c.chauffeur_nom || '—' }}<div v-if="c.telephone" class="sub-note">📞 <a :href="'tel:' + c.telephone.replace(/[^+0-9]/g, '')">{{ c.telephone }}</a></div></td>
         <td>{{ c.sous_traitant ? 'Sous-traitant : ' + c.sous_traitant : 'Société' }}<span v-if="c.sous_traitant && couts && c.cout_voyage_st" class="sub-note"> · {{ fmt(c.cout_voyage_st) }} / voyage</span></td>
         <td><button v-if="can('flotte', 'modifier')" class="link-btn" @click="modifier('camions', c)">modifier</button></td></tr>
         <tr v-if="!camions.length"><td colspan="9" class="empty-state">Aucun camion. Importez-les depuis Allo GPS ou ajoutez-les un par un.</td></tr></tbody></table></div></div>
 
     <div v-if="vue === 'chauffeurs'" class="card"><div class="tablewrap"><table>
-      <thead><tr><th>Chauffeur</th><th>Téléphone</th><th>CIN</th><th>Permis</th><th v-if="couts" class="num">Salaire fixe</th><th class="num">Prime / voyage</th>
+      <thead><tr><th>Chauffeur</th><th>Camion · ligne pro</th><th>CIN</th><th>Permis</th><th v-if="couts" class="num">Salaire fixe</th><th class="num">Prime / voyage</th>
         <th class="num" title="Voyages livrés ou facturés depuis le 1er du mois">Ce mois</th><th></th></tr></thead>
       <tbody><tr v-for="c in chauffeurs" :key="c.id" :style="c.actif ? '' : 'opacity:.5'"><td><b>{{ c.nom }}</b><div v-if="c.piece_recto || c.piece_verso" class="sub-note">🪪 pièce d'identité</div></td>
-        <td><a v-if="c.telephone" :href="'tel:' + c.telephone.replace(/[^+0-9]/g, '')" class="mono">{{ c.telephone }}</a><span v-else>—</span></td><td>{{ c.cin || '—' }}</td><td>{{ c.permis || '—' }}</td>
+        <td><template v-if="c.camion_code"><b class="mono">{{ c.camion_code }}</b> <span class="sub-note">{{ c.camion_immat }}</span>
+            <div v-if="c.camion_tel"><a :href="'tel:' + c.camion_tel.replace(/[^+0-9]/g, '')" class="mono">{{ c.camion_tel }}</a></div></template><span v-else class="sub-note">sans camion</span>
+          <div v-if="c.telephone" class="sub-note">perso : <a :href="'tel:' + c.telephone.replace(/[^+0-9]/g, '')">{{ c.telephone }}</a></div></td><td>{{ c.cin || '—' }}</td><td>{{ c.permis || '—' }}</td>
         <td v-if="couts" class="num mono">{{ fmt(c.salaire_fixe) }}</td><td class="num mono">{{ fmt(c.prime_voyage) }}</td>
         <td class="num"><span class="mono">{{ c.voyages_mois }}</span> voyage(s) · primes <span class="mono">{{ fmt(c.primes_mois) }}</span>
           <div v-if="couts" class="sub-note">total du mois <b class="mono">{{ fmt(c.total_mois) }}</b> (fixe + primes)</div></td><td><button v-if="can('flotte', 'modifier')" class="link-btn" @click="modifier('chauffeurs', c)">modifier</button></td></tr>
         <tr v-if="!chauffeurs.length"><td colspan="8" class="empty-state">Aucun chauffeur.</td></tr></tbody></table></div></div>
+
+    <template v-if="vue === 'paie'">
+      <div class="card" style="padding:12px 14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <label class="sub-note">Mois de paie <input v-model="moisPaie" type="month"></label>
+        <span class="sub-note">Dû = salaire fixe + primes des voyages livrés ou facturés du mois. Versé = avances et salaire payés au registre de caisse pour ce mois.</span></div>
+      <div v-if="paie" class="kpi-row">
+        <div class="kpi"><div class="label">Dû aux chauffeurs</div><div class="value mono">{{ fmt(totPaie.du) }}</div><div class="sub-note">{{ libMois(moisPaie) }}</div></div>
+        <div class="kpi"><div class="label">Déjà versé</div><div class="value mono" style="color:var(--green)">{{ fmt(totPaie.verse) }}</div></div>
+        <div class="kpi"><div class="label">Reste à payer</div><div class="value mono" :style="{ color: totPaie.reste > 0 ? 'var(--red)' : '' }">{{ fmt(totPaie.reste) }}</div></div>
+      </div>
+      <div v-if="paie" class="card"><div class="tablewrap"><table>
+        <thead><tr><th>Chauffeur</th><th>Camion</th><th class="num">Voyages</th><th class="num">Salaire fixe</th><th class="num">Primes</th><th class="num">Dû</th><th class="num">Versé</th><th class="num">Reste</th><th></th></tr></thead>
+        <tbody>
+          <tr v-for="c in paie.chauffeurs" :key="c.id" :style="c.actif ? '' : 'opacity:.6'">
+            <td><b>{{ c.nom }}</b><div v-for="v in versementsDe(c.id)" :key="v.id" class="sub-note">{{ fdate(v.date) }} · {{ v.libelle }} · <span class="mono">{{ fmt(v.montant) }}</span></div></td>
+            <td class="mono">{{ c.camion_code || '—' }}</td><td class="num">{{ c.voyages }}</td><td class="num mono">{{ fmt(c.salaire_fixe) }}</td><td class="num mono">{{ fmt(c.primes) }}</td>
+            <td class="num mono"><b>{{ fmt(c.du) }}</b></td><td class="num mono" style="color:var(--green)">{{ fmt(c.verse) }}</td>
+            <td class="num mono"><b :style="{ color: c.reste > 0 ? 'var(--red)' : c.reste < 0 ? 'var(--amber,#b45309)' : '' }">{{ fmt(c.reste) }}</b><div v-if="c.reste < 0" class="sub-note">trop versé</div></td>
+            <td style="white-space:nowrap"><template v-if="can('caisse', 'creer')">
+              <button class="link-btn" @click="verser(c, 'avance')">avance</button>
+              <button v-if="c.reste > 0" class="btn amber small" style="margin-left:6px" @click="verser(c, 'solde')">Payer le reste</button></template></td></tr>
+          <tr v-if="!paie.chauffeurs.length"><td colspan="9" class="empty-state">Aucun chauffeur sur ce mois.</td></tr>
+        </tbody></table></div></div>
+    </template>
 
     <div v-if="vue === 'tarifs'" class="card"><div class="tablewrap"><table>
       <thead><tr><th>Client</th><th>Matériau</th><th>Chantier</th><th>Facturé</th><th class="num">Prix HT</th><th></th></tr></thead>
@@ -170,14 +212,21 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
         <div class="field-row"><label>Marque</label><input v-model="ed.marque" maxlength="60"></div>
         <div class="field-row"><label>Capacité (m³)</label><input v-model="ed.capacite_m3" type="number" min="0" step="0.5" style="width:110px"></div>
         <div class="field-row"><label>Charge utile (t)</label><input v-model="ed.capacite_t" type="number" min="0" step="0.5" style="width:110px"></div>
-        <div class="field-row"><label>Chauffeur habituel</label><select v-model="ed.chauffeur_id"><option value="">—</option><option v-for="c in chauffeurs" :key="c.id" :value="c.id">{{ c.nom }}</option></select></div>
+        <div class="field-row"><label>Téléphone du camion</label><input v-model="ed.telephone" type="tel" inputmode="tel" maxlength="40" placeholder="Ligne professionnelle (reste au camion)"></div>
+        <div class="field-row"><label>Chauffeur</label><select v-model="ed.chauffeur_id"><option value="">— Aucun</option>
+          <option v-for="c in chauffeurs.filter((x) => x.actif)" :key="c.id" :value="c.id">{{ c.nom }}{{ c.camion_id && c.camion_id !== ed.id ? ' (conduit ' + c.camion_code + ')' : '' }}</option></select></div>
+        <div v-if="ed.chauffeur_id && chauffeurs.find((x) => x.id === ed.chauffeur_id)?.camion_id && chauffeurs.find((x) => x.id === ed.chauffeur_id).camion_id !== ed.id" class="sub-note" style="padding:2px 0 6px">
+          Un chauffeur ne conduit qu'un camion : il sera retiré du camion {{ chauffeurs.find((x) => x.id === ed.chauffeur_id).camion_code }}.</div>
         <div class="field-row"><label>Sous-traitant</label><input v-model="ed.sous_traitant" maxlength="120" placeholder="vide si le camion est à la société"></div>
         <div v-if="ed.sous_traitant && couts" class="field-row"><label>Prix payé / voyage</label><input v-model="ed.cout_voyage_st" type="number" min="0" step="0.01" style="width:130px"></div>
         <div class="field-row"><label>Actif</label><input v-model="ed.actif" type="checkbox"></div>
       </template>
       <template v-if="ed.table === 'chauffeurs'">
         <div class="field-row"><label>Nom</label><input v-model="ed.nom" required maxlength="120"></div>
-        <div class="field-row"><label>Téléphone</label><input v-model="ed.telephone" type="tel" inputmode="tel" maxlength="40" placeholder="Ex. 06 12 34 56 78"></div>
+        <div class="field-row"><label>Camion attribué</label><select v-model="ed.camion_id"><option value="">— Aucun</option>
+          <option v-for="k in camions.filter((x) => x.actif && !x.sous_traitant)" :key="k.id" :value="k.id">{{ k.code }} · {{ k.immatriculation }}{{ k.chauffeur_id && k.chauffeur_id !== ed.id ? ' (conduit par ' + k.chauffeur_nom + ')' : '' }}</option></select></div>
+        <div class="sub-note" style="padding:2px 0 6px">Le numéro professionnel est celui du camion<template v-if="ed.camion_id && camions.find((k) => k.id === ed.camion_id)?.telephone"> : <b>{{ camions.find((k) => k.id === ed.camion_id).telephone }}</b></template>. Si le chauffeur part, le numéro reste au camion.</div>
+        <div class="field-row"><label>Téléphone personnel</label><input v-model="ed.telephone" type="tel" inputmode="tel" maxlength="40" placeholder="facultatif"></div>
         <div class="field-row"><label>CIN</label><input v-model="ed.cin" maxlength="20"></div>
         <div class="field-row"><label>Permis</label><input v-model="ed.permis" maxlength="40"></div>
         <div v-if="couts" class="field-row"><label>Salaire fixe mensuel (Dhs)</label><input v-model="ed.salaire_fixe" type="number" min="0" step="0.01" style="width:120px"></div>
@@ -211,6 +260,15 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
         <div class="field-row"><label>Station</label><input v-model="ed.station" maxlength="120"></div>
         <div class="field-row"><label>N° de bon</label><input v-model="ed.reference" maxlength="60"></div>
       </template>
+    </Modal>
+    <Modal v-if="versement" :title="'Versement à ' + versement.chauffeur.nom" :on-submit="enregistrerVersement" @close="versement = null">
+      <div class="field-row"><label>Mois de paie</label><input v-model="versement.paie_mois" type="month" required></div>
+      <div class="field-row"><label>Libellé</label><input v-model="versement.libelle" required maxlength="200"></div>
+      <div class="field-row"><label>Date</label><input v-model="versement.date_ecriture" type="date" required></div>
+      <div class="field-row"><label>Montant (Dhs)</label><input v-model="versement.montant" type="number" min="0.01" step="0.01" required style="width:150px"></div>
+      <div class="field-row"><label>Mode</label><select v-model="versement.mode"><option value="especes">Espèces</option><option value="virement">Virement</option><option value="cheque">Chèque</option></select></div>
+      <div class="field-row"><label>Remarque</label><input v-model="versement.remarque" maxlength="500"></div>
+      <div class="sub-note" style="padding:6px 0">Reste à payer avant ce versement : <b>{{ fmt(versement.chauffeur.reste) }}</b>. La dépense est enregistrée au registre de caisse (catégorie « Salaires et avances chauffeurs »).</div>
     </Modal>
   </div>
 </template>

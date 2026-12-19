@@ -20,6 +20,11 @@ const aujourdhui = () => new Date().toISOString().slice(0, 10);
 const voitCouts = (ctx) => can(ctx, 'prix_achat', 'voir');
 
 // ---------------------------------------------------------------- Référentiels génériques (matériaux, chauffeurs, camions)
+const telephone = (v) => {
+  const t = str(v, 40);
+  if (t && !/^[+0-9 ().-]{6,40}$/.test(t)) throw bad('Numéro de téléphone invalide (chiffres, espaces, + seulement).');
+  return t;
+};
 const REF = {
   materiaux: {
     cols: ['code', 'libelle', 'unite', 'prix_vente_m3', 'prix_achat_m3', 'carriere_id', 'taux_tva', 'actif'],
@@ -35,26 +40,45 @@ const REF = {
   chauffeurs: {
     cols: ['nom', 'telephone', 'cin', 'permis', 'prime_voyage', 'salaire_fixe', 'actif'],
     lire: (b) => { const nom = str(b.nom, 120); if (!nom) throw bad('Indique le nom du chauffeur.');
-      const tel = str(b.telephone, 40);
-      if (tel && !/^[+0-9 ().-]{6,40}$/.test(tel)) throw bad('Numéro de téléphone invalide (chiffres, espaces, + seulement).');
-      return [nom, tel, str(b.cin, 20), str(b.permis, 40), num(b.prime_voyage, 'Prime', { vide: 0 }), num(b.salaire_fixe, 'Salaire fixe', { vide: 0 }), b.actif !== false]; },
+      return [nom, telephone(b.telephone), str(b.cin, 20), str(b.permis, 40), num(b.prime_voyage, 'Prime', { vide: 0 }), num(b.salaire_fixe, 'Salaire fixe', { vide: 0 }), b.actif !== false]; },
     // Ce mois-ci : voyages livrés ou facturés, primes gagnées, et total salaire fixe + primes
     sel: `SELECT c.*, m.voyages_mois, m.primes_mois, round(c.salaire_fixe + m.primes_mois, 2) AS total_mois,
+      (SELECT id FROM camions k WHERE k.chauffeur_id = c.id) AS camion_id, (SELECT code FROM camions k WHERE k.chauffeur_id = c.id) AS camion_code,
+      (SELECT immatriculation FROM camions k WHERE k.chauffeur_id = c.id) AS camion_immat, (SELECT telephone FROM camions k WHERE k.chauffeur_id = c.id) AS camion_tel,
       (SELECT maj FROM chauffeur_pieces p WHERE p.chauffeur_id = c.id AND p.face = 'recto') AS piece_recto, (SELECT maj FROM chauffeur_pieces p WHERE p.chauffeur_id = c.id AND p.face = 'verso') AS piece_verso FROM chauffeurs c
       CROSS JOIN LATERAL (SELECT count(*)::int AS voyages_mois, COALESCE(sum(v.prime_chauffeur), 0) AS primes_mois FROM voyages v
         WHERE v.chauffeur_id = c.id AND v.statut IN ('livre', 'facture') AND v.date >= date_trunc('month', current_date)) m`, ordre: 'c.actif DESC, c.nom', alias: 'c',
+    // Camion attribué (un seul par chauffeur) ; un chauffeur qui part libère son camion, qui garde sa ligne de téléphone
+    apres: async (b, id) => {
+      if (b.actif === false) { await q('UPDATE camions SET chauffeur_id = NULL WHERE chauffeur_id = $1', [id]); return; }
+      if (b.camion_id === undefined) return;
+      if (b.camion_id && !isUuid(b.camion_id)) throw bad('Camion invalide.');
+      await q('UPDATE camions SET chauffeur_id = NULL WHERE chauffeur_id = $1 AND id IS DISTINCT FROM $2', [id, b.camion_id || null]);
+      if (b.camion_id) {
+        if (!(await q('SELECT 1 FROM camions WHERE id = $1', [b.camion_id])).rowCount) throw bad('Camion introuvable.');
+        await q('UPDATE camions SET chauffeur_id = $2 WHERE id = $1', [b.camion_id, id]);
+      }
+    },
   },
   camions: {
-    cols: ['code', 'immatriculation', 'marque', 'capacite_m3', 'capacite_t', 'chauffeur_id', 'sous_traitant', 'cout_voyage_st', 'actif', 'lien_gps'],
+    cols: ['code', 'immatriculation', 'marque', 'capacite_m3', 'capacite_t', 'chauffeur_id', 'sous_traitant', 'cout_voyage_st', 'actif', 'lien_gps', 'telephone'],
     lire: (b) => {
       const code = str(b.code, 30), immat = str(b.immatriculation, 30);
       if (!code || !immat) throw bad('Indique le code et l\'immatriculation du camion.');
       if (b.chauffeur_id && !isUuid(b.chauffeur_id)) throw bad('Chauffeur invalide.');
       return [code, immat, str(b.marque, 60), num(b.capacite_m3, 'Capacité'), num(b.capacite_t, 'Charge utile'), b.chauffeur_id || null,
-        str(b.sous_traitant, 120), num(b.cout_voyage_st, 'Coût du sous-traitant'), b.actif !== false, lienGps(b.lien_gps)];
+        str(b.sous_traitant, 120), num(b.cout_voyage_st, 'Coût du sous-traitant'), b.actif !== false, lienGps(b.lien_gps), telephone(b.telephone)];
+    },
+    // Un chauffeur ne conduit qu'un camion : s'il était sur un autre camion, il en est retiré
+    avant: async (b, id) => {
+      if (!b.chauffeur_id) return;
+      const ch = (await q('SELECT nom, actif FROM chauffeurs WHERE id = $1', [b.chauffeur_id])).rows[0];
+      if (!ch) throw bad('Chauffeur introuvable.');
+      if (!ch.actif) throw bad(`${ch.nom} n'est plus actif : réactivez-le d'abord.`);
+      await q('UPDATE camions SET chauffeur_id = NULL WHERE chauffeur_id = $1 AND id IS DISTINCT FROM $2', [b.chauffeur_id, id]);
     },
     // Un camion de la société peut aussi être au parc de location : on indique sa fiche engin et s'il est loué en ce moment
-    sel: `SELECT c.*, ch.nom AS chauffeur_nom, ch.telephone AS chauffeur_tel, eg.id AS engin_id, eg.code AS engin_code,
+    sel: `SELECT c.*, ch.nom AS chauffeur_nom, ch.telephone AS chauffeur_tel_perso, eg.id AS engin_id, eg.code AS engin_code,
         to_char(c.gps_dernier_signal, 'DD/MM/YYYY HH24:MI') AS gps_signal_txt,
         round(extract(epoch FROM ((now() AT TIME ZONE 'Africa/Casablanca') - c.gps_dernier_signal)) / 3600)::int AS gps_signal_heures,
         (c.gps_expire_le - current_date)::int AS gps_expire_jours,
@@ -71,8 +95,10 @@ for (const [table, R] of Object.entries(REF)) {
   }));
   voyagesRouter.post(`/${table}`, need('flotte', 'creer'), wrap(async (req, res) => {
     const v = R.lire(req.body || {});
+    if (R.avant) await R.avant(req.body || {}, null);
     const id = (await q(`INSERT INTO ${table} (${R.cols.join(', ')}) VALUES (${R.cols.map((_, i) => '$' + (i + 1)).join(',')}) RETURNING id`, v)).rows[0].id;
     await journaliser(req.ctx, { action: 'creation', entite: table, entiteId: id, libelle: `${table === 'materiaux' ? 'Matériau' : table === 'camions' ? 'Camion' : 'Chauffeur'} ${v[0]} ajouté` });
+    if (R.apres) await R.apres(req.body || {}, id);
     res.status(201).json(cacherCouts(req.ctx, (await q(`${R.sel} WHERE ${R.alias}.id = $1`, [id])).rows[0]));
   }));
   voyagesRouter.put(`/${table}/:id`, need('flotte', 'modifier'), wrap(async (req, res) => {
@@ -82,10 +108,30 @@ for (const [table, R] of Object.entries(REF)) {
     const b = { ...req.body };
     if (!voitCouts(req.ctx)) { if (table === 'materiaux') b.prix_achat_m3 = cur.prix_achat_m3; if (table === 'camions') b.cout_voyage_st = cur.cout_voyage_st; if (table === 'chauffeurs') b.salaire_fixe = cur.salaire_fixe; }
     const v = R.lire(b);
+    if (R.avant) await R.avant(b, req.params.id);
     await q(`UPDATE ${table} SET ${R.cols.map((c, i) => `${c} = $${i + 2}`).join(', ')} WHERE id = $1`, [req.params.id, ...v]);
+    if (R.apres) await R.apres(b, req.params.id);
     res.json(cacherCouts(req.ctx, (await q(`${R.sel} WHERE ${R.alias}.id = $1`, [req.params.id])).rows[0]));
   }));
 }
+
+// ---------------------------------------------------------------- Paie des chauffeurs
+// Dû du mois = salaire fixe + primes des voyages livrés ou facturés ; versé = dépenses de caisse rattachées au chauffeur pour ce mois (avances, salaire)
+voyagesRouter.get('/chauffeurs/paie', need('prix_achat', 'voir'), wrap(async (req, res) => {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(req.query.mois || '')); if (!m) throw bad('Mois invalide.');
+  const debut = `${m[1]}-${m[2]}-01`;
+  const rows = (await q(`SELECT ch.id, ch.nom, ch.actif, ch.salaire_fixe, ch.prime_voyage, k.code AS camion_code, k.immatriculation AS camion_immat,
+      v.nb AS voyages, v.primes, p.verse, p.nb_versements
+    FROM chauffeurs ch LEFT JOIN camions k ON k.chauffeur_id = ch.id
+    CROSS JOIN LATERAL (SELECT count(*)::int AS nb, COALESCE(sum(prime_chauffeur), 0) AS primes FROM voyages
+      WHERE chauffeur_id = ch.id AND statut IN ('livre', 'facture') AND date >= $1::date AND date < ($1::date + interval '1 month')) v
+    CROSS JOIN LATERAL (SELECT COALESCE(sum(montant), 0) AS verse, count(*)::int AS nb_versements FROM caisse_ecritures WHERE chauffeur_id = ch.id AND paie_mois = $1::date) p
+    WHERE ch.actif OR v.nb > 0 OR p.nb_versements > 0 ORDER BY ch.actif DESC, ch.nom`, [debut])).rows
+    .map((r) => { const du = round2(Number(r.salaire_fixe) + Number(r.primes)); return { ...r, du, reste: round2(du - Number(r.verse)) }; });
+  const versements = (await q(`SELECT e.id, e.chauffeur_id, to_char(e.date_ecriture, 'YYYY-MM-DD') AS date, e.libelle, e.montant, e.mode, e.valide_le
+    FROM caisse_ecritures e WHERE e.paie_mois = $1::date AND e.chauffeur_id IS NOT NULL ORDER BY e.date_ecriture, e.cree_le`, [debut])).rows;
+  res.json({ mois: debut, chauffeurs: rows, versements });
+}));
 
 // ---------------------------------------------------------------- Pièce d'identité du chauffeur (photo recto / verso)
 // Donnée personnelle : visible et modifiable seulement par ceux qui gèrent la flotte

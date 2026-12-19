@@ -376,3 +376,37 @@ test('chauffeurs : salaire fixe, prime par voyage, téléphone, total du mois ; 
   if (liste.status === 200) { const x = liste.body.find((y) => y.id === r.body.id); if (x) assert.equal(x.salaire_fixe, undefined); }
   assert.equal((await c.get(`/api/chauffeurs/${r.body.id}/piece/recto`)).status, 403, 'pièce d\'identité réservée à la gestion de la flotte');
 });
+
+test('chauffeurs et camions : un chauffeur = un camion, téléphone pro au camion, paie du mois suivie par les versements de caisse', async () => {
+  const g = await login('gerant@exemple.ma');
+  const auj = new Date().toISOString().slice(0, 10), mois = auj.slice(0, 7);
+  const a = (await g.post('/api/chauffeurs', { nom: 'Driss', salaire_fixe: 3000, prime_voyage: 50 })).body;
+  const k1 = (await g.post('/api/camions', { code: 'CAM-T1', immatriculation: '11111-A-1', telephone: '0661000001', chauffeur_id: a.id })).body;
+  assert.equal(k1.telephone, '0661000001');
+  // Le même chauffeur mis sur un 2e camion : retiré du premier
+  const k2 = (await g.post('/api/camions', { code: 'CAM-T2', immatriculation: '22222-A-1', chauffeur_id: a.id })).body;
+  let cams = (await g.get('/api/camions?tous=1')).body;
+  assert.equal(cams.find((x) => x.id === k1.id).chauffeur_id, null); assert.equal(cams.find((x) => x.id === k2.id).chauffeur_id, a.id);
+  // Depuis la fiche chauffeur : attribution du camion 1
+  assert.equal((await g.put('/api/chauffeurs/' + a.id, { ...a, camion_id: k1.id })).status, 200);
+  let ch = (await g.get('/api/chauffeurs?tous=1')).body.find((x) => x.id === a.id);
+  assert.equal(ch.camion_id, k1.id); assert.equal(ch.camion_tel, '0661000001');
+  // Le chauffeur part : le camion est libéré, le numéro reste au camion
+  assert.equal((await g.put('/api/chauffeurs/' + a.id, { ...a, actif: false })).status, 200);
+  cams = (await g.get('/api/camions?tous=1')).body;
+  assert.equal(cams.find((x) => x.id === k1.id).chauffeur_id, null); assert.equal(cams.find((x) => x.id === k1.id).telephone, '0661000001');
+  assert.equal((await g.post('/api/camions', { code: 'CAM-T3', immatriculation: '33333-A-1', chauffeur_id: a.id })).status, 400, 'chauffeur inactif');
+  await g.put('/api/chauffeurs/' + a.id, { ...a, actif: true, camion_id: k1.id });
+
+  // Paie : 3 000 fixe, puis une avance de 1 000 au registre
+  let p = (await g.get('/api/chauffeurs/paie?mois=' + mois)).body.chauffeurs.find((x) => x.id === a.id);
+  assert.equal(p.du, 3000); assert.equal(p.reste, 3000);
+  const av = await g.post('/api/caisse', { date_ecriture: auj, sens: 'depense', montant: 1000, libelle: 'Avance Driss', chauffeur_id: a.id, paie_mois: mois });
+  assert.equal(av.status, 201, JSON.stringify(av.body));
+  assert.equal((await g.post('/api/caisse', { date_ecriture: auj, sens: 'recette', montant: 10, libelle: 'X', chauffeur_id: a.id, paie_mois: mois })).status, 400);
+  p = (await g.get('/api/chauffeurs/paie?mois=' + mois)).body;
+  const pa = p.chauffeurs.find((x) => x.id === a.id);
+  assert.equal(pa.verse, 1000); assert.equal(pa.reste, 2000); assert.equal(p.versements.filter((v) => v.chauffeur_id === a.id).length, 1);
+  const reg = (await g.get('/api/caisse')).body.ecritures.find((e) => e.id === av.body.id);
+  assert.equal(reg.categorie, 'Salaires et avances chauffeurs'); assert.equal(reg.chauffeur_nom, 'Driss');
+});

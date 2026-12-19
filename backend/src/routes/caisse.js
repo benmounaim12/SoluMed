@@ -32,10 +32,11 @@ caisseRouter.get('/caisse', need('caisse', 'voir'), wrap(async (req, res) => {
   const rows = (await q(`SELECT * FROM (
       SELECT e.*, to_char(e.date_ecriture, 'YYYY-MM-DD') AS date, c.libelle AS categorie,
         COALESCE(en.code || ' · ' || en.designation, ca.code || ' · ' || ca.immatriculation) AS vehicule,
+        chf.nom AS chauffeur_nom, to_char(e.paie_mois, 'YYYY-MM') AS paie_mois_txt,
         uc.nom AS saisi_par, um.nom AS modifie_par_nom, uv.nom AS valide_par_nom,
         round($${params.length + 1} + sum(${SIGNE}) OVER (ORDER BY e.date_ecriture, e.cree_le, e.id), 2)::float AS solde
       FROM caisse_ecritures e LEFT JOIN caisse_categories c ON c.id = e.categorie_id
-        LEFT JOIN engins en ON en.id = e.engin_id LEFT JOIN camions ca ON ca.id = e.camion_id
+        LEFT JOIN engins en ON en.id = e.engin_id LEFT JOIN camions ca ON ca.id = e.camion_id LEFT JOIN chauffeurs chf ON chf.id = e.chauffeur_id
         LEFT JOIN utilisateurs uc ON uc.id = e.cree_par LEFT JOIN utilisateurs um ON um.id = e.modifie_par LEFT JOIN utilisateurs uv ON uv.id = e.valide_par
       WHERE e.date_ecriture >= $${params.length + 2}) e
     WHERE ($${params.length + 3}::date IS NULL OR e.date_ecriture >= $${params.length + 3}) AND ($${params.length + 4}::date IS NULL OR e.date_ecriture <= $${params.length + 4})
@@ -85,10 +86,20 @@ async function lireEcriture(b) {
     if (!ca) throw bad('Camion introuvable.');
     if (ca.engin_id) engin = ca.engin_id; else camion = ca.id;
   }
+  // Paie d'un chauffeur (avance ou salaire) : dépense rattachée au chauffeur et au mois de paie
+  let chauffeur = null, paieMois = null;
+  if (b.chauffeur_id) {
+    if (sens !== 'depense') throw bad('Un versement à un chauffeur est une dépense.');
+    if (!isUuid(b.chauffeur_id) || !(await q('SELECT 1 FROM chauffeurs WHERE id = $1', [b.chauffeur_id])).rowCount) throw bad('Chauffeur introuvable.');
+    const pm = /^(\d{4})-(\d{2})/.exec(String(b.paie_mois || ''));
+    if (!pm) throw bad('Indiquez le mois de paie du chauffeur.');
+    chauffeur = b.chauffeur_id; paieMois = `${pm[1]}-${pm[2]}-01`;
+    if (!categorie) categorie = (await q(`SELECT id FROM caisse_categories WHERE sens = 'depense' AND lower(libelle) = lower('Salaires et avances chauffeurs')`)).rows[0]?.id || null;
+  }
   return { date_ecriture: b.date_ecriture, libelle, sens, montant, mode, reference: str(b.reference, 60), categorie_id: categorie, tiers: str(b.tiers, 200), remarque: str(b.remarque, 500),
-    engin_id: engin, camion_id: camion };
+    engin_id: engin, camion_id: camion, chauffeur_id: chauffeur, paie_mois: paieMois };
 }
-const CHAMPS = ['date_ecriture', 'libelle', 'sens', 'montant', 'mode', 'reference', 'categorie_id', 'tiers', 'remarque', 'engin_id', 'camion_id'];
+const CHAMPS = ['date_ecriture', 'libelle', 'sens', 'montant', 'mode', 'reference', 'categorie_id', 'tiers', 'remarque', 'engin_id', 'camion_id', 'chauffeur_id', 'paie_mois'];
 
 caisseRouter.post('/caisse', need('caisse', 'creer'), wrap(async (req, res) => {
   const e = await lireEcriture(req.body || {});

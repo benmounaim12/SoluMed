@@ -21,7 +21,7 @@ const periode = ref('mois');
 const [d0, a0] = bornes('mois');
 const du = ref(d0), au = ref(a0), recherche = ref(''), sens = ref(''), categorie = ref(''), vehicule = ref(''), aValider = ref(false);
 // Engins du parc et camions de voyages auxquels associer une recette ou une charge
-const vehicules = ref([]), parVehicule = ref(null);
+const vehicules = ref([]), parVehicule = ref(null), chauffeurs = ref([]);
 const COLL = new Intl.Collator('fr', { sensitivity: 'base', numeric: true });
 const vehiculesActifs = computed(() => [...vehicules.value].filter((x) => x.actif).sort((a, b) => COLL.compare(a.code, b.code)));
 const libVehicule = (x) => `${x.code} · ${x.libelle || ''}`;
@@ -51,11 +51,12 @@ const toutCoche = computed(() => selectionnables.value.length > 0 && selectionna
 function cocher(e, on) { const s = new Set(selection.value); if (on) s.add(e.id); else s.delete(e.id); selection.value = s; }
 const cocherTout = (on) => { selection.value = on ? new Set(selectionnables.value.map((e) => e.id)) : new Set(); };
 
-const nouvelle = (s) => { op.value = { sens: s, date_ecriture: today(), montant: '', libelle: '', mode: 'especes', reference: '', categorie_id: '', tiers: '', remarque: '', vehicule: vehicule.value && vehicule.value !== 'aucun' ? vehicule.value : '' }; };
-const modifier = (e) => { op.value = { ...e, date_ecriture: e.date, categorie_id: e.categorie_id || '', vehicule: e.engin_id ? 'e:' + e.engin_id : e.camion_id ? 'c:' + e.camion_id : '' }; };
+const nouvelle = (s) => { op.value = { sens: s, date_ecriture: today(), montant: '', libelle: '', mode: 'especes', reference: '', categorie_id: '', tiers: '', remarque: '', chauffeur_id: '', paie_mois: today().slice(0, 7), vehicule: vehicule.value && vehicule.value !== 'aucun' ? vehicule.value : '' }; };
+const modifier = (e) => { op.value = { ...e, date_ecriture: e.date, categorie_id: e.categorie_id || '', chauffeur_id: e.chauffeur_id || '', paie_mois: e.paie_mois_txt || today().slice(0, 7), vehicule: e.engin_id ? 'e:' + e.engin_id : e.camion_id ? 'c:' + e.camion_id : '' }; };
 async function enregistrer() {
   const [t, id] = (op.value.vehicule || '').split(':');
-  const corps = { ...op.value, categorie_id: op.value.categorie_id || null, engin_id: t === 'e' ? id : null, camion_id: t === 'c' ? id : null };
+  const corps = { ...op.value, categorie_id: op.value.categorie_id || null, engin_id: t === 'e' ? id : null, camion_id: t === 'c' ? id : null,
+    chauffeur_id: op.value.sens === 'depense' && op.value.chauffeur_id ? op.value.chauffeur_id : null, paie_mois: op.value.sens === 'depense' && op.value.chauffeur_id ? op.value.paie_mois : null };
   if (op.value.id) await api.put('/caisse/' + op.value.id, corps); else await api.post('/caisse', corps);
   notify(op.value.id ? 'Opération modifiée.' : 'Opération enregistrée.'); await charger();
 }
@@ -90,7 +91,7 @@ const exporter = () => downloadCSV(`registre-caisse${du.value ? '-' + du.value :
   ...(data.value?.ecritures || []).map((e) => [fdate(e.date), e.libelle, e.categorie || '', e.vehicule || '', e.tiers || '', MODES[e.mode], e.reference || '', e.sens === 'recette' ? e.montant : '', e.sens === 'depense' ? e.montant : '',
     e.solde, e.remarque || '', e.saisi_par || '', fdatetime(e.cree_le), e.valide_par_nom || '', e.valide_le ? fdatetime(e.valide_le) : ''])]);
 const imprimer = () => window.print();
-onMounted(async () => { vehicules.value = await api.get('/caisse/vehicules').catch(() => []); await chargerCats(); await charger(); });
+onMounted(async () => { vehicules.value = await api.get('/caisse/vehicules').catch(() => []); chauffeurs.value = (await api.get('/chauffeurs').catch(() => [])).filter((c) => c.actif); await chargerCats(); await charger(); });
 </script>
 <template>
   <div class="page active">
@@ -154,6 +155,7 @@ onMounted(async () => { vehicules.value = await api.get('/caisse/vehicules').cat
           <td style="white-space:nowrap">{{ fdate(e.date) }}</td>
           <td><b>{{ e.libelle }}</b><div>
             <span v-if="e.vehicule" class="chip fg">🚜 {{ e.vehicule }}</span>
+            <span v-if="e.chauffeur_nom" class="chip fg">👷 Paie {{ e.chauffeur_nom }} · {{ e.paie_mois_txt }}</span>
             <span v-if="e.categorie" class="chip">{{ e.categorie }}</span>
             <span v-if="e.tiers" class="chip">{{ e.tiers }}</span>
             <span v-if="e.mode !== 'especes'" class="chip">{{ MODES[e.mode] }}<template v-if="e.reference"> · n° {{ e.reference }}</template></span>
@@ -182,6 +184,9 @@ onMounted(async () => { vehicules.value = await api.get('/caisse/vehicules').cat
       <div class="field-row"><label>Libellé</label><input v-model="op.libelle" maxlength="200" required :placeholder="op.sens === 'recette' ? 'Ex. Livraison tout-venant payée au comptant' : 'Ex. Gasoil camion, péage, avance chauffeur…'"></div>
       <div class="field-row"><label>Montant (Dhs)</label><input v-model="op.montant" type="number" min="0.01" step="0.01" required style="width:160px"></div>
       <div class="field-row"><label>Catégorie</label><select v-model="op.categorie_id"><option value="">—</option><option v-for="c in catsSens(op.sens)" :key="c.id" :value="c.id">{{ c.libelle }}</option></select></div>
+      <div v-if="op.sens === 'depense' && chauffeurs.length" class="field-row"><label>Paie d'un chauffeur</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><select v-model="op.chauffeur_id"><option value="">Non</option><option v-for="c in chauffeurs" :key="c.id" :value="c.id">{{ c.nom }}</option></select>
+          <input v-if="op.chauffeur_id" v-model="op.paie_mois" type="month" required aria-label="Mois de paie"></div></div>
       <div class="field-row"><label>Engin ou camion</label><select v-model="op.vehicule"><option value="">— Aucun (charge générale)</option>
         <optgroup label="Engins du parc"><option v-for="x in vehiculesActifs.filter((v) => v.type === 'engin' || v.id === op.vehicule)" :key="x.id" :value="x.id">{{ libVehicule(x) }}</option></optgroup>
         <optgroup v-if="vehicules.some((v) => v.type === 'camion')" label="Camions de voyages"><option v-for="x in vehiculesActifs.filter((v) => v.type === 'camion')" :key="x.id" :value="x.id">{{ libVehicule(x) }}</option></optgroup></select></div>
