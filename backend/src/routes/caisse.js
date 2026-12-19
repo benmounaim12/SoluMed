@@ -21,12 +21,21 @@ caisseRouter.get('/caisse', need('caisse', 'voir'), wrap(async (req, res) => {
   if (req.query.sens === 'recette' || req.query.sens === 'depense') { params.push(req.query.sens); filtres.push(`e.sens = $${params.length}`); }
   if (req.query.q) { params.push('%' + String(req.query.q).slice(0, 60) + '%'); filtres.push(`(e.libelle ILIKE $${params.length} OR e.tiers ILIKE $${params.length} OR e.reference ILIKE $${params.length} OR e.remarque ILIKE $${params.length})`); }
   if (req.query.a_valider === '1') filtres.push('e.valide_le IS NULL');
+  // Engin ou camion : « e:<id> » (avec le camion de voyages rattaché à cet engin), « c:<id> », ou « aucun »
+  const v = /^([ec]):([0-9a-f-]{36})$/i.exec(String(req.query.vehicule || ''));
+  if (req.query.vehicule === 'aucun') filtres.push('e.engin_id IS NULL AND e.camion_id IS NULL');
+  else if (v && isUuid(v[2])) {
+    params.push(v[2]);
+    filtres.push(v[1] === 'e' ? `(e.engin_id = $${params.length} OR e.camion_id = (SELECT camion_id FROM engins WHERE id = $${params.length}))` : `e.camion_id = $${params.length}`);
+  }
   // Solde courant calculé sur toutes les opérations (ordre : date, puis saisie), puis filtré
   const rows = (await q(`SELECT * FROM (
       SELECT e.*, to_char(e.date_ecriture, 'YYYY-MM-DD') AS date, c.libelle AS categorie,
+        COALESCE(en.code || ' · ' || en.designation, ca.code || ' · ' || ca.immatriculation) AS vehicule,
         uc.nom AS saisi_par, um.nom AS modifie_par_nom, uv.nom AS valide_par_nom,
         round($${params.length + 1} + sum(${SIGNE}) OVER (ORDER BY e.date_ecriture, e.cree_le, e.id), 2)::float AS solde
       FROM caisse_ecritures e LEFT JOIN caisse_categories c ON c.id = e.categorie_id
+        LEFT JOIN engins en ON en.id = e.engin_id LEFT JOIN camions ca ON ca.id = e.camion_id
         LEFT JOIN utilisateurs uc ON uc.id = e.cree_par LEFT JOIN utilisateurs um ON um.id = e.modifie_par LEFT JOIN utilisateurs uv ON uv.id = e.valide_par
       WHERE e.date_ecriture >= $${params.length + 2}) e
     WHERE ($${params.length + 3}::date IS NULL OR e.date_ecriture >= $${params.length + 3}) AND ($${params.length + 4}::date IS NULL OR e.date_ecriture <= $${params.length + 4})
@@ -65,9 +74,21 @@ async function lireEcriture(b) {
     if (c.sens !== sens) throw bad(`Cette catégorie est une catégorie de ${c.sens === 'recette' ? 'recettes' : 'dépenses'}.`);
     categorie = b.categorie_id;
   }
-  return { date_ecriture: b.date_ecriture, libelle, sens, montant, mode, reference: str(b.reference, 60), categorie_id: categorie, tiers: str(b.tiers, 200), remarque: str(b.remarque, 500) };
+  // Engin du parc ou camion de voyages (facultatif) ; un camion rattaché à un engin est enregistré sur l'engin
+  let engin = null, camion = null;
+  if (b.engin_id) {
+    if (!isUuid(b.engin_id) || !(await q('SELECT 1 FROM engins WHERE id = $1', [b.engin_id])).rowCount) throw bad('Engin introuvable.');
+    engin = b.engin_id;
+  } else if (b.camion_id) {
+    if (!isUuid(b.camion_id)) throw bad('Camion introuvable.');
+    const ca = (await q('SELECT c.id, e.id AS engin_id FROM camions c LEFT JOIN engins e ON e.camion_id = c.id WHERE c.id = $1', [b.camion_id])).rows[0];
+    if (!ca) throw bad('Camion introuvable.');
+    if (ca.engin_id) engin = ca.engin_id; else camion = ca.id;
+  }
+  return { date_ecriture: b.date_ecriture, libelle, sens, montant, mode, reference: str(b.reference, 60), categorie_id: categorie, tiers: str(b.tiers, 200), remarque: str(b.remarque, 500),
+    engin_id: engin, camion_id: camion };
 }
-const CHAMPS = ['date_ecriture', 'libelle', 'sens', 'montant', 'mode', 'reference', 'categorie_id', 'tiers', 'remarque'];
+const CHAMPS = ['date_ecriture', 'libelle', 'sens', 'montant', 'mode', 'reference', 'categorie_id', 'tiers', 'remarque', 'engin_id', 'camion_id'];
 
 caisseRouter.post('/caisse', need('caisse', 'creer'), wrap(async (req, res) => {
   const e = await lireEcriture(req.body || {});
@@ -75,6 +96,25 @@ caisseRouter.post('/caisse', need('caisse', 'creer'), wrap(async (req, res) => {
     [...CHAMPS.map((k) => e[k]), req.ctx.id])).rows[0];
   await journaliser(req.ctx, { action: 'creation', entite: 'caisse', entiteId: r.id, libelle: `Caisse : ${e.sens === 'recette' ? 'recette' : 'dépense'} de ${dhs(e.montant)} — ${e.libelle} (${jj(e.date_ecriture)})` });
   res.status(201).json(r);
+}));
+
+// Engins et camions pouvant être associés à une opération (un camion rattaché à un engin n'apparaît qu'une fois, comme engin)
+caisseRouter.get('/caisse/vehicules', need('caisse', 'voir'), wrap(async (_req, res) => {
+  const engins = (await q(`SELECT 'e:' || id AS id, code, designation AS libelle, 'engin' AS type, actif FROM engins ORDER BY actif DESC, lower(code)`)).rows;
+  const camions = (await q(`SELECT 'c:' || c.id AS id, c.code, c.immatriculation AS libelle, 'camion' AS type, c.actif FROM camions c
+    WHERE NOT EXISTS (SELECT 1 FROM engins e WHERE e.camion_id = c.id) ORDER BY c.actif DESC, lower(c.code)`)).rows;
+  res.json([...engins, ...camions]);
+}));
+// Recettes et charges par engin / camion sur la période
+caisseRouter.get('/caisse/par-vehicule', need('caisse', 'voir'), wrap(async (req, res) => {
+  const du = isDate(req.query.du) ? req.query.du : null, au = isDate(req.query.au) ? req.query.au : null;
+  res.json((await q(`SELECT CASE WHEN e.engin_id IS NOT NULL THEN 'e:' || e.engin_id ELSE 'c:' || e.camion_id END AS id,
+      COALESCE(en.code, ca.code) AS code, COALESCE(en.designation, ca.immatriculation) AS libelle, CASE WHEN e.engin_id IS NOT NULL THEN 'engin' ELSE 'camion' END AS type,
+      COALESCE(sum(e.montant) FILTER (WHERE e.sens = 'recette'), 0)::float AS recettes, COALESCE(sum(e.montant) FILTER (WHERE e.sens = 'depense'), 0)::float AS depenses,
+      count(*)::int AS nb
+    FROM caisse_ecritures e LEFT JOIN engins en ON en.id = e.engin_id LEFT JOIN camions ca ON ca.id = e.camion_id
+    WHERE (e.engin_id IS NOT NULL OR e.camion_id IS NOT NULL) AND ($1::date IS NULL OR e.date_ecriture >= $1) AND ($2::date IS NULL OR e.date_ecriture <= $2)
+    GROUP BY 1, 2, 3, 4 ORDER BY (COALESCE(sum(e.montant) FILTER (WHERE e.sens = 'depense'), 0)) DESC`, [du, au])).rows);
 }));
 
 // Réglages (déclarés avant /caisse/:id) : solde d'ouverture et catégories

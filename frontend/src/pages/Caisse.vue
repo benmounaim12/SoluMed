@@ -19,20 +19,30 @@ function bornes(p) {
 }
 const periode = ref('mois');
 const [d0, a0] = bornes('mois');
-const du = ref(d0), au = ref(a0), recherche = ref(''), sens = ref(''), categorie = ref(''), aValider = ref(false);
+const du = ref(d0), au = ref(a0), recherche = ref(''), sens = ref(''), categorie = ref(''), vehicule = ref(''), aValider = ref(false);
+// Engins du parc et camions de voyages auxquels associer une recette ou une charge
+const vehicules = ref([]), parVehicule = ref(null);
+const COLL = new Intl.Collator('fr', { sensitivity: 'base', numeric: true });
+const vehiculesActifs = computed(() => [...vehicules.value].filter((x) => x.actif).sort((a, b) => COLL.compare(a.code, b.code)));
+const libVehicule = (x) => `${x.code} · ${x.libelle || ''}`;
 const data = ref(null), cats = ref([]), op = ref(null), reglages = ref(null), selection = ref(new Set());
 const ordre = ref('recent');
 const peutValider = computed(() => can('caisse', 'valider'));
 
 async function charger() {
   selection.value = new Set();
-  data.value = await api.get('/caisse' + qs({ du: du.value, au: au.value, q: recherche.value, sens: sens.value, categorie: categorie.value, a_valider: aValider.value ? '1' : '' }))
+  data.value = await api.get('/caisse' + qs({ du: du.value, au: au.value, q: recherche.value, sens: sens.value, categorie: categorie.value, a_valider: aValider.value ? '1' : '', vehicule: vehicule.value }))
     .catch((e) => { notify(e.message); return null; });
 }
 const chargerCats = async () => { cats.value = await api.get('/caisse/categories?tous=1').catch(() => []); };
 watch(periode, (p) => { const b = bornes(p); if (b) [du.value, au.value] = b; });
 let t = null;
-watch([du, au, sens, categorie, aValider], charger);
+watch([du, au, sens, categorie, vehicule, aValider], charger);
+watch([du, au], () => { if (parVehicule.value) voirParVehicule(true); });
+async function voirParVehicule(garder = false) {
+  if (parVehicule.value && !garder) { parVehicule.value = null; return; }
+  parVehicule.value = await api.get('/caisse/par-vehicule' + qs({ du: du.value, au: au.value })).catch((e) => { notify(e.message); return null; });
+}
 watch(recherche, () => { clearTimeout(t); t = setTimeout(charger, 300); });
 const lignes = computed(() => { const l = data.value?.ecritures || []; return ordre.value === 'recent' ? [...l].reverse() : l; });
 const catsSens = (s) => cats.value.filter((c) => c.sens === s && c.actif);
@@ -41,10 +51,11 @@ const toutCoche = computed(() => selectionnables.value.length > 0 && selectionna
 function cocher(e, on) { const s = new Set(selection.value); if (on) s.add(e.id); else s.delete(e.id); selection.value = s; }
 const cocherTout = (on) => { selection.value = on ? new Set(selectionnables.value.map((e) => e.id)) : new Set(); };
 
-const nouvelle = (s) => { op.value = { sens: s, date_ecriture: today(), montant: '', libelle: '', mode: 'especes', reference: '', categorie_id: '', tiers: '', remarque: '' }; };
-const modifier = (e) => { op.value = { ...e, date_ecriture: e.date, categorie_id: e.categorie_id || '' }; };
+const nouvelle = (s) => { op.value = { sens: s, date_ecriture: today(), montant: '', libelle: '', mode: 'especes', reference: '', categorie_id: '', tiers: '', remarque: '', vehicule: vehicule.value && vehicule.value !== 'aucun' ? vehicule.value : '' }; };
+const modifier = (e) => { op.value = { ...e, date_ecriture: e.date, categorie_id: e.categorie_id || '', vehicule: e.engin_id ? 'e:' + e.engin_id : e.camion_id ? 'c:' + e.camion_id : '' }; };
 async function enregistrer() {
-  const corps = { ...op.value, categorie_id: op.value.categorie_id || null };
+  const [t, id] = (op.value.vehicule || '').split(':');
+  const corps = { ...op.value, categorie_id: op.value.categorie_id || null, engin_id: t === 'e' ? id : null, camion_id: t === 'c' ? id : null };
   if (op.value.id) await api.put('/caisse/' + op.value.id, corps); else await api.post('/caisse', corps);
   notify(op.value.id ? 'Opération modifiée.' : 'Opération enregistrée.'); await charger();
 }
@@ -75,11 +86,11 @@ async function ajouterCategorie() {
 }
 async function basculerCategorie(c) { try { await api.put('/caisse/categories/' + c.id, { actif: !c.actif }); await chargerCats(); } catch (x) { notify(x.message); } }
 
-const exporter = () => downloadCSV(`registre-caisse${du.value ? '-' + du.value : ''}.csv`, [['Date', 'Libellé', 'Catégorie', 'Tiers', 'Mode', 'Référence', 'Recette', 'Dépense', 'Solde', 'Remarque', 'Saisi par', 'Saisi le', 'Validé par', 'Validé le'],
-  ...(data.value?.ecritures || []).map((e) => [fdate(e.date), e.libelle, e.categorie || '', e.tiers || '', MODES[e.mode], e.reference || '', e.sens === 'recette' ? e.montant : '', e.sens === 'depense' ? e.montant : '',
+const exporter = () => downloadCSV(`registre-caisse${du.value ? '-' + du.value : ''}.csv`, [['Date', 'Libellé', 'Catégorie', 'Engin / camion', 'Tiers', 'Mode', 'Référence', 'Recette', 'Dépense', 'Solde', 'Remarque', 'Saisi par', 'Saisi le', 'Validé par', 'Validé le'],
+  ...(data.value?.ecritures || []).map((e) => [fdate(e.date), e.libelle, e.categorie || '', e.vehicule || '', e.tiers || '', MODES[e.mode], e.reference || '', e.sens === 'recette' ? e.montant : '', e.sens === 'depense' ? e.montant : '',
     e.solde, e.remarque || '', e.saisi_par || '', fdatetime(e.cree_le), e.valide_par_nom || '', e.valide_le ? fdatetime(e.valide_le) : ''])]);
 const imprimer = () => window.print();
-onMounted(async () => { await chargerCats(); await charger(); });
+onMounted(async () => { vehicules.value = await api.get('/caisse/vehicules').catch(() => []); await chargerCats(); await charger(); });
 </script>
 <template>
   <div class="page active">
@@ -102,7 +113,10 @@ onMounted(async () => { await chargerCats(); await charger(); });
       <select v-model="categorie" aria-label="Catégorie"><option value="">Toutes catégories</option>
         <optgroup label="Recettes"><option v-for="c in cats.filter((x) => x.sens === 'recette')" :key="c.id" :value="c.id">{{ c.libelle }}</option></optgroup>
         <optgroup label="Dépenses"><option v-for="c in cats.filter((x) => x.sens === 'depense')" :key="c.id" :value="c.id">{{ c.libelle }}</option></optgroup></select>
+      <select v-model="vehicule" aria-label="Engin ou camion"><option value="">Tous engins et camions</option><option value="aucun">Sans engin associé</option>
+        <option v-for="x in vehiculesActifs" :key="x.id" :value="x.id">{{ libVehicule(x) }}</option></select>
       <input v-model="recherche" placeholder="Libellé, tiers, n° de pièce…" style="flex:1;min-width:200px;padding:8px 10px">
+      <button type="button" class="btn ghost small" :class="{ on: parVehicule }" @click="voirParVehicule()">{{ parVehicule ? 'Masquer le bilan par engin' : 'Bilan par engin' }}</button>
       <button type="button" class="btn ghost small" @click="ordre = ordre === 'recent' ? 'ancien' : 'recent'">{{ ordre === 'recent' ? '↓ Plus récentes d\'abord' : '↑ Plus anciennes d\'abord' }}</button>
     </div>
 
@@ -114,6 +128,16 @@ onMounted(async () => { await chargerCats(); await charger(); });
       <div class="kpi"><div class="label">{{ au ? 'Solde au ' + fdate(au) : 'Solde actuel' }}</div><div class="value mono" :style="{ color: data.solde_fin < 0 ? 'var(--red)' : '' }">{{ fmt(data.solde_fin) }}</div>
         <div class="sub-note">solde actuel de la caisse : {{ fmt(data.solde_actuel) }}</div></div>
     </div>
+
+    <div v-if="parVehicule" class="card" style="margin-bottom:14px"><div class="card-head" style="padding:12px 16px"><h3 style="margin:0;font-size:15px">Bilan par engin et camion</h3><span class="sub-note">période choisie · cliquez une ligne pour voir ses opérations</span></div>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Engin / camion</th><th class="num">Opérations</th><th class="num">Recettes</th><th class="num">Charges</th><th class="num">Résultat</th></tr></thead>
+        <tbody>
+          <tr v-for="x in parVehicule" :key="x.id" class="row-click" @click="vehicule = x.id"><td><b class="mono">{{ x.code }}</b> · {{ x.libelle }} <span class="sub-note">{{ x.type === 'camion' ? 'camion' : '' }}</span></td>
+            <td class="num">{{ x.nb }}</td><td class="num mono" style="color:var(--green)">{{ fmt(x.recettes) }}</td><td class="num mono" style="color:var(--red)">{{ fmt(x.depenses) }}</td>
+            <td class="num mono"><b :style="{ color: x.recettes - x.depenses < 0 ? 'var(--red)' : '' }">{{ fmt(x.recettes - x.depenses) }}</b></td></tr>
+          <tr v-if="!parVehicule.length"><td colspan="5" class="empty-state">Aucune opération associée à un engin sur cette période.</td></tr>
+        </tbody></table></div></div>
 
     <div v-if="data && (data.a_valider || aValider)" class="info-box no-print" style="margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <span><b>{{ data.a_valider }}</b> opération(s) en attente de validation.</span>
@@ -129,6 +153,7 @@ onMounted(async () => { await chargerCats(); await charger(); });
           <td v-if="peutValider" class="no-print"><input v-if="!e.valide_le" type="checkbox" :checked="selection.has(e.id)" :aria-label="'Sélectionner ' + e.libelle" @change="cocher(e, $event.target.checked)"></td>
           <td style="white-space:nowrap">{{ fdate(e.date) }}</td>
           <td><b>{{ e.libelle }}</b><div>
+            <span v-if="e.vehicule" class="chip fg">🚜 {{ e.vehicule }}</span>
             <span v-if="e.categorie" class="chip">{{ e.categorie }}</span>
             <span v-if="e.tiers" class="chip">{{ e.tiers }}</span>
             <span v-if="e.mode !== 'especes'" class="chip">{{ MODES[e.mode] }}<template v-if="e.reference"> · n° {{ e.reference }}</template></span>
@@ -157,6 +182,9 @@ onMounted(async () => { await chargerCats(); await charger(); });
       <div class="field-row"><label>Libellé</label><input v-model="op.libelle" maxlength="200" required :placeholder="op.sens === 'recette' ? 'Ex. Livraison tout-venant payée au comptant' : 'Ex. Gasoil camion, péage, avance chauffeur…'"></div>
       <div class="field-row"><label>Montant (Dhs)</label><input v-model="op.montant" type="number" min="0.01" step="0.01" required style="width:160px"></div>
       <div class="field-row"><label>Catégorie</label><select v-model="op.categorie_id"><option value="">—</option><option v-for="c in catsSens(op.sens)" :key="c.id" :value="c.id">{{ c.libelle }}</option></select></div>
+      <div class="field-row"><label>Engin ou camion</label><select v-model="op.vehicule"><option value="">— Aucun (charge générale)</option>
+        <optgroup label="Engins du parc"><option v-for="x in vehiculesActifs.filter((v) => v.type === 'engin' || v.id === op.vehicule)" :key="x.id" :value="x.id">{{ libVehicule(x) }}</option></optgroup>
+        <optgroup v-if="vehicules.some((v) => v.type === 'camion')" label="Camions de voyages"><option v-for="x in vehiculesActifs.filter((v) => v.type === 'camion')" :key="x.id" :value="x.id">{{ libVehicule(x) }}</option></optgroup></select></div>
       <div class="field-row"><label>{{ op.sens === 'recette' ? 'Reçu de' : 'Payé à' }}</label><input v-model="op.tiers" maxlength="200" placeholder="Client, fournisseur, salarié…"></div>
       <div class="field-row"><label>Mode</label><select v-model="op.mode"><option v-for="(l, k) in MODES" :key="k" :value="k">{{ l }}</option></select></div>
       <div class="field-row"><label>{{ op.mode === 'especes' ? 'N° de pièce' : 'N° de chèque / réf.' }}</label><input v-model="op.reference" maxlength="60" placeholder="facultatif"></div>

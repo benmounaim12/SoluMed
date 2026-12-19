@@ -336,3 +336,25 @@ test('registre de caisse : recettes et dépenses, solde courant, catégories, vi
   assert.equal((await g.post('/api/caisse/categories', { sens: 'depense', libelle: 'Pourboires' })).status, 201);
   assert.equal((await g.post('/api/caisse/categories', { sens: 'depense', libelle: 'pourboires' })).status, 400);
 });
+
+test('registre de caisse : recettes et charges associées à un engin ou un camion, bilan par engin', async () => {
+  const g = await login('gerant@exemple.ma');
+  const auj = new Date().toISOString().slice(0, 10);
+  const v = (await g.get('/api/caisse/vehicules')).body;
+  const engin = v.find((x) => x.type === 'engin');
+  assert.ok(engin, 'au moins un engin');
+  const eid = engin.id.slice(2);
+  const r1 = await g.post('/api/caisse', { date_ecriture: auj, sens: 'depense', montant: 450, libelle: 'Gasoil ' + engin.code, engin_id: eid });
+  assert.equal(r1.status, 201, JSON.stringify(r1.body));
+  assert.equal((await g.post('/api/caisse', { date_ecriture: auj, sens: 'recette', montant: 1200, libelle: 'Location au comptant', engin_id: eid })).status, 201);
+  assert.equal((await g.post('/api/caisse', { date_ecriture: auj, sens: 'depense', montant: 10, libelle: 'X', engin_id: '00000000-0000-0000-0000-000000000000' })).status, 400);
+  const lignes = (await g.get('/api/caisse?vehicule=' + engin.id)).body.ecritures;
+  assert.equal(lignes.length, 2); assert.ok(lignes[0].vehicule.startsWith(engin.code));
+  const bilan = (await g.get(`/api/caisse/par-vehicule?du=${auj}&au=${auj}`)).body.find((x) => x.id === engin.id);
+  assert.equal(bilan.recettes, 1200); assert.equal(bilan.depenses, 450);
+  const sans = (await g.get('/api/caisse?vehicule=aucun')).body.ecritures;
+  assert.ok(sans.every((x) => !x.engin_id && !x.camion_id));
+  // Retirer l'engin d'une opération
+  assert.equal((await g.put('/api/caisse/' + r1.body.id, { date_ecriture: auj, sens: 'depense', montant: 450, libelle: 'Gasoil' })).status, 200);
+  assert.equal((await g.get('/api/caisse?vehicule=' + engin.id)).body.ecritures.length, 1);
+});

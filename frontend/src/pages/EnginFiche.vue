@@ -1,7 +1,7 @@
 <script setup>
 import BoutonGps from '../components/BoutonGps.vue';
 // Fiche d'un engin du parc : informations, tarifs, contrats, réparations et rentabilité.
-import { ref, reactive, watch } from 'vue';
+import { ref, reactive, watch, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.js';
 import { can, confirmDialog, notify } from '../store.js';
@@ -9,6 +9,15 @@ import { redimensionner, photoEngin, logoMarque, fmt, qte, fdate, STATUTS_ENGIN,
 
 const route = useRoute(), router = useRouter();
 const e = ref(null), erreur = ref(''), edition = ref(false), busy = ref(false);
+// Recettes et charges saisies au registre de caisse pour cet engin (et son camion de voyages s'il y en a un)
+const caisse = ref(null), annee = ref(String(new Date().getFullYear()));
+async function chargerCaisse() {
+  if (!can('caisse', 'voir')) return;
+  const [du, au] = annee.value ? [`${annee.value}-01-01`, `${annee.value}-12-31`] : ['', ''];
+  caisse.value = await api.get('/caisse?' + new URLSearchParams({ vehicule: 'e:' + route.params.id, du, au })).catch(() => null);
+}
+const totCaisse = computed(() => { const l = caisse.value?.ecritures || []; const r = l.filter((x) => x.sens === 'recette').reduce((t, x) => t + x.montant, 0), d = l.filter((x) => x.sens === 'depense').reduce((t, x) => t + x.montant, 0); return { r, d }; });
+watch([() => route.params.id, annee], chargerCaisse, { immediate: true });
 const form = reactive({});
 async function charger() {
   erreur.value = '';
@@ -102,6 +111,19 @@ const TARIFS = [['tarif_jour', 'Tarif jour HT'], ['tarif_mois', 'Tarif mois HT']
           <button class="btn ghost" @click="edition = false; Object.assign(form, e)">Annuler</button><button class="btn amber" :disabled="busy" @click="enregistrer">Enregistrer</button>
         </div>
       </div>
+
+      <div v-if="caisse" class="card"><div class="card-head" style="padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <h3 style="margin:0;font-size:15px">Recettes et charges (registre de caisse)</h3>
+          <select v-model="annee" aria-label="Année"><option value="">Toutes les années</option><option v-for="y in [0, 1, 2, 3].map((k) => String(new Date().getFullYear() - k))" :key="y" :value="y">{{ y }}</option></select>
+          <span class="sub-note" style="margin-left:auto">Recettes <b class="mono" style="color:var(--green)">{{ fmt(totCaisse.r) }}</b> · Charges <b class="mono" style="color:var(--red)">{{ fmt(totCaisse.d) }}</b> ·
+            Résultat <b class="mono" :style="{ color: totCaisse.r - totCaisse.d < 0 ? 'var(--red)' : '' }">{{ fmt(totCaisse.r - totCaisse.d) }}</b></span></div>
+        <div class="tablewrap"><table>
+          <thead><tr><th>Date</th><th>Libellé</th><th>Catégorie</th><th class="num">Recette</th><th class="num">Charge</th></tr></thead>
+          <tbody>
+            <tr v-for="x in [...caisse.ecritures].reverse()" :key="x.id"><td>{{ fdate(x.date) }}</td><td>{{ x.libelle }}<span v-if="x.tiers" class="sub-note"> · {{ x.tiers }}</span></td><td>{{ x.categorie || '—' }}</td>
+              <td class="num mono" style="color:var(--green)">{{ x.sens === 'recette' ? fmt(x.montant) : '' }}</td><td class="num mono" style="color:var(--red)">{{ x.sens === 'depense' ? fmt(x.montant) : '' }}</td></tr>
+            <tr v-if="!caisse.ecritures.length"><td colspan="5" class="empty-state">Aucune opération associée à cet engin{{ annee ? ' en ' + annee : '' }}. Choisissez l'engin dans le registre de caisse en saisissant une recette ou une charge.</td></tr>
+          </tbody></table></div></div>
 
       <div class="grid2" style="gap:16px;align-items:start">
         <div class="card"><div class="card-head" style="padding:12px 16px"><h3 style="margin:0;font-size:15px">Contrats de location</h3></div><div class="tablewrap"><table>
