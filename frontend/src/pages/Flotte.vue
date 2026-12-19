@@ -8,7 +8,7 @@ import Icone from '../components/Icone.vue';
 import { api, qs } from '../api.js';
 import { can, notify, confirmDialog } from '../store.js';
 import { useQueryParam } from '../composables.js';
-import { fmt, qte, fdate, today, MODES_VOYAGE } from '../utils.js';
+import { fmt, qte, fdate, today, MODES_VOYAGE, redimensionner } from '../utils.js';
 
 const onglet = useQueryParam('onglet');
 const importGps = ref(false);
@@ -47,17 +47,31 @@ const ed = ref(null);   // { table, ...champs }
 const nouveau = (table) => {
   const base = { materiaux: { code: '', libelle: '', unite: 'm3', prix_vente_m3: '', prix_achat_m3: '', carriere_id: '', taux_tva: 20, actif: true },
     camions: { code: '', immatriculation: '', marque: '', capacite_m3: '', capacite_t: '', chauffeur_id: '', sous_traitant: '', cout_voyage_st: '', actif: true, lien_gps: '' },
-    chauffeurs: { nom: '', telephone: '', cin: '', permis: '', prime_voyage: 0, actif: true },
+    chauffeurs: { nom: '', telephone: '', cin: '', permis: '', prime_voyage: 0, salaire_fixe: 0, actif: true },
     tarifs: { client_id: '', materiau_id: '', chantier: '', mode: 'voyage', prix: '' },
     gasoil: { camion_id: '', engin_id: '', date: today(), litres: '', montant: '', kilometrage: '', station: '', reference: '' } }[table];
   ed.value = { table, ...base };
 };
 const modifier = (table, x) => { ed.value = { table, ...x, carriere_id: x.carriere_id || '', chauffeur_id: x.chauffeur_id || '' }; };
 async function enregistrer() {
-  const { table, ...x } = ed.value;
+  const { table, pieces, ...x } = ed.value;
   const url = { tarifs: '/tarifs-voyage', gasoil: '/gasoil' }[table] || '/' + table;
-  if (x.id && !['tarifs', 'gasoil'].includes(table)) await api.put(`${url}/${x.id}`, x); else await api.post(url, x);
+  let r;
+  if (x.id && !['tarifs', 'gasoil'].includes(table)) r = await api.put(`${url}/${x.id}`, x); else r = await api.post(url, x);
+  // Chauffeur : photos de la pièce d'identité choisies dans la fenêtre (envoyées après l'enregistrement de la fiche)
+  if (table === 'chauffeurs' && pieces) for (const f of ['recto', 'verso']) if (pieces[f]) await api.put(`/chauffeurs/${x.id || r.id}/piece/${f}`, { image: pieces[f] });
   notify('Enregistré.'); await charger();
+}
+// Pièce d'identité du chauffeur : aperçu de la photo choisie, ou de celle déjà enregistrée
+const urlPiece = (f) => (ed.value?.pieces?.[f] || (ed.value?.id && ed.value['piece_' + f] ? `/api/chauffeurs/${ed.value.id}/piece/${f}?v=${encodeURIComponent(ed.value['piece_' + f])}` : ''));
+async function choisirPiece(ev, f) {
+  const fichier = ev.target.files?.[0]; ev.target.value = ''; if (!fichier) return;
+  try { ed.value.pieces = { ...(ed.value.pieces || {}), [f]: await redimensionner(fichier, 1400) }; } catch (e) { notify(e.message); }
+}
+async function retirerPiece(f) {
+  if (ed.value.pieces?.[f]) { ed.value.pieces = { ...ed.value.pieces, [f]: null }; return; }
+  if (!(await confirmDialog(`Retirer la photo (${f}) de la pièce d'identité ?`, 'Retirer'))) return;
+  await api.del(`/chauffeurs/${ed.value.id}/piece/${f}`); ed.value['piece_' + f] = null; await charger();
 }
 async function supprimer(url, libelle) { if (await confirmDialog(`Supprimer ${libelle} ?`, 'Supprimer')) { try { await api.del(url); await charger(); } catch (e) { notify(e.message); } } }
 const TITRES = { materiaux: 'Matériau', camions: 'Camion', chauffeurs: 'Chauffeur', tarifs: 'Tarif négocié', gasoil: 'Plein de gasoil' };
@@ -97,16 +111,20 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
             <div v-if="c.gps_expire_le" class="sub-note" :class="{ 'gps-alerte': c.gps_expire_jours <= 30 }">abonnement {{ c.gps_expire_jours < 0 ? 'expiré le ' : 'jusqu\'au ' }}{{ fdate(c.gps_expire_le) }}</div>
           </template><span v-else class="sub-note">—</span></td>
         <td class="num">{{ c.compteur_km != null ? qte(c.compteur_km) + ' km' : '—' }}</td>
-        <td class="num">{{ c.capacite_m3 ? qte(c.capacite_m3) + ' m³' : '' }}{{ c.capacite_t ? ' · ' + qte(c.capacite_t) + ' t' : '' }}</td><td>{{ c.chauffeur_nom || '—' }}</td>
+        <td class="num">{{ c.capacite_m3 ? qte(c.capacite_m3) + ' m³' : '' }}{{ c.capacite_t ? ' · ' + qte(c.capacite_t) + ' t' : '' }}</td><td>{{ c.chauffeur_nom || '—' }}<div v-if="c.chauffeur_tel" class="sub-note"><a :href="'tel:' + c.chauffeur_tel.replace(/[^+0-9]/g, '')">{{ c.chauffeur_tel }}</a></div></td>
         <td>{{ c.sous_traitant ? 'Sous-traitant : ' + c.sous_traitant : 'Société' }}<span v-if="c.sous_traitant && couts && c.cout_voyage_st" class="sub-note"> · {{ fmt(c.cout_voyage_st) }} / voyage</span></td>
         <td><button v-if="can('flotte', 'modifier')" class="link-btn" @click="modifier('camions', c)">modifier</button></td></tr>
         <tr v-if="!camions.length"><td colspan="9" class="empty-state">Aucun camion. Importez-les depuis Allo GPS ou ajoutez-les un par un.</td></tr></tbody></table></div></div>
 
     <div v-if="vue === 'chauffeurs'" class="card"><div class="tablewrap"><table>
-      <thead><tr><th>Chauffeur</th><th>Téléphone</th><th>CIN</th><th>Permis</th><th class="num">Prime / voyage</th><th></th></tr></thead>
-      <tbody><tr v-for="c in chauffeurs" :key="c.id" :style="c.actif ? '' : 'opacity:.5'"><td><b>{{ c.nom }}</b></td><td>{{ c.telephone || '—' }}</td><td>{{ c.cin || '—' }}</td><td>{{ c.permis || '—' }}</td>
-        <td class="num mono">{{ fmt(c.prime_voyage) }}</td><td><button v-if="can('flotte', 'modifier')" class="link-btn" @click="modifier('chauffeurs', c)">modifier</button></td></tr>
-        <tr v-if="!chauffeurs.length"><td colspan="6" class="empty-state">Aucun chauffeur.</td></tr></tbody></table></div></div>
+      <thead><tr><th>Chauffeur</th><th>Téléphone</th><th>CIN</th><th>Permis</th><th v-if="couts" class="num">Salaire fixe</th><th class="num">Prime / voyage</th>
+        <th class="num" title="Voyages livrés ou facturés depuis le 1er du mois">Ce mois</th><th></th></tr></thead>
+      <tbody><tr v-for="c in chauffeurs" :key="c.id" :style="c.actif ? '' : 'opacity:.5'"><td><b>{{ c.nom }}</b><div v-if="c.piece_recto || c.piece_verso" class="sub-note">🪪 pièce d'identité</div></td>
+        <td><a v-if="c.telephone" :href="'tel:' + c.telephone.replace(/[^+0-9]/g, '')" class="mono">{{ c.telephone }}</a><span v-else>—</span></td><td>{{ c.cin || '—' }}</td><td>{{ c.permis || '—' }}</td>
+        <td v-if="couts" class="num mono">{{ fmt(c.salaire_fixe) }}</td><td class="num mono">{{ fmt(c.prime_voyage) }}</td>
+        <td class="num"><span class="mono">{{ c.voyages_mois }}</span> voyage(s) · primes <span class="mono">{{ fmt(c.primes_mois) }}</span>
+          <div v-if="couts" class="sub-note">total du mois <b class="mono">{{ fmt(c.total_mois) }}</b> (fixe + primes)</div></td><td><button v-if="can('flotte', 'modifier')" class="link-btn" @click="modifier('chauffeurs', c)">modifier</button></td></tr>
+        <tr v-if="!chauffeurs.length"><td colspan="8" class="empty-state">Aucun chauffeur.</td></tr></tbody></table></div></div>
 
     <div v-if="vue === 'tarifs'" class="card"><div class="tablewrap"><table>
       <thead><tr><th>Client</th><th>Matériau</th><th>Chantier</th><th>Facturé</th><th class="num">Prix HT</th><th></th></tr></thead>
@@ -159,10 +177,21 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
       </template>
       <template v-if="ed.table === 'chauffeurs'">
         <div class="field-row"><label>Nom</label><input v-model="ed.nom" required maxlength="120"></div>
-        <div class="field-row"><label>Téléphone</label><input v-model="ed.telephone" maxlength="40"></div>
+        <div class="field-row"><label>Téléphone</label><input v-model="ed.telephone" type="tel" inputmode="tel" maxlength="40" placeholder="Ex. 06 12 34 56 78"></div>
         <div class="field-row"><label>CIN</label><input v-model="ed.cin" maxlength="20"></div>
         <div class="field-row"><label>Permis</label><input v-model="ed.permis" maxlength="40"></div>
-        <div class="field-row"><label>Prime par voyage</label><input v-model="ed.prime_voyage" type="number" min="0" step="0.01" style="width:120px"></div>
+        <div v-if="couts" class="field-row"><label>Salaire fixe mensuel (Dhs)</label><input v-model="ed.salaire_fixe" type="number" min="0" step="0.01" style="width:120px"></div>
+        <div class="field-row"><label>Prime par voyage (Dhs)</label><input v-model="ed.prime_voyage" type="number" min="0" step="0.01" style="width:120px"></div>
+        <div class="sub-note" style="padding:4px 0">Chaque voyage livré par ce chauffeur lui rapporte la prime ; le total du mois s'affiche dans la liste (salaire fixe + primes).</div>
+        <div v-if="can('flotte', 'modifier')" class="field-row" style="display:block"><label>Pièce d'identité (photo)</label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px">
+            <div v-for="f in ['recto', 'verso']" :key="f" class="piece-cin">
+              <img v-if="urlPiece(f)" :src="urlPiece(f)" :alt="'Pièce d\'identité — ' + f">
+              <div v-else class="piece-vide">{{ f === 'recto' ? 'Recto' : 'Verso' }}</div>
+              <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+                <label class="btn ghost small">{{ urlPiece(f) ? 'Changer' : 'Ajouter le ' + f }}<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden @change="choisirPiece($event, f)"></label>
+                <button v-if="urlPiece(f)" type="button" class="btn ghost small" @click="retirerPiece(f)">Retirer</button></div></div></div>
+          <div class="sub-note" style="margin-top:4px">CIN ou permis : prenez la photo avec le téléphone ou choisissez une image. Visible seulement par les gestionnaires de la flotte.</div></div>
         <div class="field-row"><label>Actif</label><input v-model="ed.actif" type="checkbox"></div>
       </template>
       <template v-if="ed.table === 'tarifs'">
@@ -187,3 +216,7 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
 </template>
 
 <style scoped>.gps-alerte { color: #B42318; font-weight: 600; }</style>
+
+<style scoped>
+.piece-cin img, .piece-vide { width: 100%; height: 130px; object-fit: contain; border-radius: 8px; border: 1px solid var(--hairline, #ddd); background: var(--paper, #f6f6f6); display: flex; align-items: center; justify-content: center; color: var(--ink-soft, #777); font-size: 12px; }
+</style>

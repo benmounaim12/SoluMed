@@ -359,14 +359,14 @@ locationRouter.get('/contrats/:id/pdf', need('location', 'voir'), wrap(async (re
 
 // ---------------------------------------------------------------- Photos des engins et logos des marques
 // Image envoyée en « data URL » (redimensionnée par le navigateur) ; 2 Mo au plus.
-function lireImage(dataUrl, types) {
+export function lireImage(dataUrl, types) {
   const m = /^data:(image\/[a-z+]+);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
   if (!m || !types.includes(m[1])) throw bad('Image invalide (JPEG, PNG ou WebP).');
   const buf = Buffer.from(m[2], 'base64');
   if (buf.length > 2 * 1024 * 1024) throw bad('Image trop lourde (2 Mo au plus).');
   return { type: m[1], buf };
 }
-const envoyerImage = (res, row) => {
+export const envoyerImage = (res, row) => {
   if (!row) throw notFound();
   res.setHeader('Content-Type', row.type);
   res.setHeader('Cache-Control', 'private, max-age=86400');

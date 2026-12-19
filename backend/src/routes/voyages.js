@@ -8,6 +8,7 @@ import { need, needAny, can } from '../perms.js';
 import { journaliser } from '../audit.js';
 import { totaux, enregistrerLignes } from '../documents.js';
 import { pdfBonVoyage, pdfRecapVoyages } from '../pdf.js';
+import { lireImage, envoyerImage } from './location.js';
 
 export const voyagesRouter = Router();
 const lecture = needAny([['voyages', 'voir'], ['flotte', 'voir']]);
@@ -32,10 +33,16 @@ const REF = {
     sel: `SELECT m.*, f.nom AS carriere_nom FROM materiaux m LEFT JOIN fournisseurs f ON f.id = m.carriere_id`, ordre: 'm.actif DESC, m.libelle', alias: 'm',
   },
   chauffeurs: {
-    cols: ['nom', 'telephone', 'cin', 'permis', 'prime_voyage', 'actif'],
+    cols: ['nom', 'telephone', 'cin', 'permis', 'prime_voyage', 'salaire_fixe', 'actif'],
     lire: (b) => { const nom = str(b.nom, 120); if (!nom) throw bad('Indique le nom du chauffeur.');
-      return [nom, str(b.telephone, 40), str(b.cin, 20), str(b.permis, 40), num(b.prime_voyage, 'Prime', { vide: 0 }), b.actif !== false]; },
-    sel: `SELECT c.* FROM chauffeurs c`, ordre: 'c.actif DESC, c.nom', alias: 'c',
+      const tel = str(b.telephone, 40);
+      if (tel && !/^[+0-9 ().-]{6,40}$/.test(tel)) throw bad('Numéro de téléphone invalide (chiffres, espaces, + seulement).');
+      return [nom, tel, str(b.cin, 20), str(b.permis, 40), num(b.prime_voyage, 'Prime', { vide: 0 }), num(b.salaire_fixe, 'Salaire fixe', { vide: 0 }), b.actif !== false]; },
+    // Ce mois-ci : voyages livrés ou facturés, primes gagnées, et total salaire fixe + primes
+    sel: `SELECT c.*, m.voyages_mois, m.primes_mois, round(c.salaire_fixe + m.primes_mois, 2) AS total_mois,
+      (SELECT maj FROM chauffeur_pieces p WHERE p.chauffeur_id = c.id AND p.face = 'recto') AS piece_recto, (SELECT maj FROM chauffeur_pieces p WHERE p.chauffeur_id = c.id AND p.face = 'verso') AS piece_verso FROM chauffeurs c
+      CROSS JOIN LATERAL (SELECT count(*)::int AS voyages_mois, COALESCE(sum(v.prime_chauffeur), 0) AS primes_mois FROM voyages v
+        WHERE v.chauffeur_id = c.id AND v.statut IN ('livre', 'facture') AND v.date >= date_trunc('month', current_date)) m`, ordre: 'c.actif DESC, c.nom', alias: 'c',
   },
   camions: {
     cols: ['code', 'immatriculation', 'marque', 'capacite_m3', 'capacite_t', 'chauffeur_id', 'sous_traitant', 'cout_voyage_st', 'actif', 'lien_gps'],
@@ -47,7 +54,7 @@ const REF = {
         str(b.sous_traitant, 120), num(b.cout_voyage_st, 'Coût du sous-traitant'), b.actif !== false, lienGps(b.lien_gps)];
     },
     // Un camion de la société peut aussi être au parc de location : on indique sa fiche engin et s'il est loué en ce moment
-    sel: `SELECT c.*, ch.nom AS chauffeur_nom, eg.id AS engin_id, eg.code AS engin_code,
+    sel: `SELECT c.*, ch.nom AS chauffeur_nom, ch.telephone AS chauffeur_tel, eg.id AS engin_id, eg.code AS engin_code,
         to_char(c.gps_dernier_signal, 'DD/MM/YYYY HH24:MI') AS gps_signal_txt,
         round(extract(epoch FROM ((now() AT TIME ZONE 'Africa/Casablanca') - c.gps_dernier_signal)) / 3600)::int AS gps_signal_heures,
         (c.gps_expire_le - current_date)::int AS gps_expire_jours,
@@ -55,29 +62,52 @@ const REF = {
       FROM camions c LEFT JOIN chauffeurs ch ON ch.id = c.chauffeur_id LEFT JOIN engins eg ON eg.camion_id = c.id`, ordre: 'c.actif DESC, c.code', alias: 'c',
   },
 };
+// Prix d'achat, coût de sous-traitance et salaire fixe : réservés aux profils qui voient les coûts
+const cacherCouts = (ctx, r) => { if (r && !voitCouts(ctx)) { delete r.prix_achat_m3; delete r.cout_voyage_st; delete r.salaire_fixe; delete r.total_mois; } return r; };
 for (const [table, R] of Object.entries(REF)) {
   voyagesRouter.get(`/${table}`, lecture, wrap(async (req, res) => {
     const rows = (await q(`${R.sel} ${req.query.tous === '1' ? '' : `WHERE ${R.alias}.actif`} ORDER BY ${R.ordre}`)).rows;
-    if (!voitCouts(req.ctx)) rows.forEach((r) => { delete r.prix_achat_m3; delete r.cout_voyage_st; });
-    res.json(rows);
+    res.json(rows.map((r) => cacherCouts(req.ctx, r)));
   }));
   voyagesRouter.post(`/${table}`, need('flotte', 'creer'), wrap(async (req, res) => {
     const v = R.lire(req.body || {});
     const id = (await q(`INSERT INTO ${table} (${R.cols.join(', ')}) VALUES (${R.cols.map((_, i) => '$' + (i + 1)).join(',')}) RETURNING id`, v)).rows[0].id;
     await journaliser(req.ctx, { action: 'creation', entite: table, entiteId: id, libelle: `${table === 'materiaux' ? 'Matériau' : table === 'camions' ? 'Camion' : 'Chauffeur'} ${v[0]} ajouté` });
-    res.status(201).json((await q(`${R.sel} WHERE ${R.alias}.id = $1`, [id])).rows[0]);
+    res.status(201).json(cacherCouts(req.ctx, (await q(`${R.sel} WHERE ${R.alias}.id = $1`, [id])).rows[0]));
   }));
   voyagesRouter.put(`/${table}/:id`, need('flotte', 'modifier'), wrap(async (req, res) => {
     if (!isUuid(req.params.id)) throw notFound();
     const cur = (await q(`SELECT * FROM ${table} WHERE id = $1`, [req.params.id])).rows[0];
     if (!cur) throw notFound();
     const b = { ...req.body };
-    if (!voitCouts(req.ctx)) { if (table === 'materiaux') b.prix_achat_m3 = cur.prix_achat_m3; if (table === 'camions') b.cout_voyage_st = cur.cout_voyage_st; }
+    if (!voitCouts(req.ctx)) { if (table === 'materiaux') b.prix_achat_m3 = cur.prix_achat_m3; if (table === 'camions') b.cout_voyage_st = cur.cout_voyage_st; if (table === 'chauffeurs') b.salaire_fixe = cur.salaire_fixe; }
     const v = R.lire(b);
     await q(`UPDATE ${table} SET ${R.cols.map((c, i) => `${c} = $${i + 2}`).join(', ')} WHERE id = $1`, [req.params.id, ...v]);
-    res.json((await q(`${R.sel} WHERE ${R.alias}.id = $1`, [req.params.id])).rows[0]);
+    res.json(cacherCouts(req.ctx, (await q(`${R.sel} WHERE ${R.alias}.id = $1`, [req.params.id])).rows[0]));
   }));
 }
+
+// ---------------------------------------------------------------- Pièce d'identité du chauffeur (photo recto / verso)
+// Donnée personnelle : visible et modifiable seulement par ceux qui gèrent la flotte
+const FACES = ['recto', 'verso'];
+voyagesRouter.get('/chauffeurs/:id/piece/:face', need('flotte', 'modifier'), wrap(async (req, res) => {
+  if (!isUuid(req.params.id) || !FACES.includes(req.params.face)) throw notFound();
+  envoyerImage(res, (await q('SELECT data, type FROM chauffeur_pieces WHERE chauffeur_id = $1 AND face = $2', [req.params.id, req.params.face])).rows[0]);
+}));
+voyagesRouter.put('/chauffeurs/:id/piece/:face', need('flotte', 'modifier'), wrap(async (req, res) => {
+  if (!isUuid(req.params.id) || !FACES.includes(req.params.face)) throw notFound();
+  const ch = (await q('SELECT nom FROM chauffeurs WHERE id = $1', [req.params.id])).rows[0]; if (!ch) throw notFound();
+  const img = lireImage(req.body?.image, ['image/jpeg', 'image/png', 'image/webp']);
+  await q(`INSERT INTO chauffeur_pieces (chauffeur_id, face, data, type) VALUES ($1,$2,$3,$4) ON CONFLICT (chauffeur_id, face) DO UPDATE SET data = $3, type = $4, maj = now()`,
+    [req.params.id, req.params.face, img.buf, img.type]);
+  await journaliser(req.ctx, { action: 'modification', entite: 'chauffeurs', entiteId: req.params.id, libelle: `Pièce d'identité (${req.params.face}) de ${ch.nom} enregistrée` });
+  res.json({ ok: true });
+}));
+voyagesRouter.delete('/chauffeurs/:id/piece/:face', need('flotte', 'modifier'), wrap(async (req, res) => {
+  if (!isUuid(req.params.id) || !FACES.includes(req.params.face)) throw notFound();
+  await q('DELETE FROM chauffeur_pieces WHERE chauffeur_id = $1 AND face = $2', [req.params.id, req.params.face]);
+  res.json({ ok: true });
+}));
 
 // ---------------------------------------------------------------- Import des camions depuis Allo GPS
 // Lignes collées depuis la plateforme GPS (analysées côté navigateur) : immatriculation, marque/modèle, identifiant du boîtier, kilométrage.

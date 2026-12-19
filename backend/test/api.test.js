@@ -358,3 +358,21 @@ test('registre de caisse : recettes et charges associées à un engin ou un cami
   assert.equal((await g.put('/api/caisse/' + r1.body.id, { date_ecriture: auj, sens: 'depense', montant: 450, libelle: 'Gasoil' })).status, 200);
   assert.equal((await g.get('/api/caisse?vehicule=' + engin.id)).body.ecritures.length, 1);
 });
+
+test('chauffeurs : salaire fixe, prime par voyage, téléphone, total du mois ; salaire caché sans droit aux coûts', async () => {
+  const g = await login('gerant@exemple.ma');
+  const r = await g.post('/api/chauffeurs', { nom: 'Chauffeur Test', telephone: '06 12 34 56 78', salaire_fixe: 3500, prime_voyage: 80 });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.salaire_fixe, 3500); assert.equal(r.body.telephone, '06 12 34 56 78'); assert.equal(r.body.total_mois, 3500);
+  assert.equal((await g.post('/api/chauffeurs', { nom: 'X', telephone: 'abc' })).status, 400);
+  // Photo de la pièce d'identité (recto)
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  assert.equal((await g.put(`/api/chauffeurs/${r.body.id}/piece/recto`, { image: png })).status, 200);
+  assert.equal((await g.put(`/api/chauffeurs/${r.body.id}/piece/recto`, { image: 'data:text/plain;base64,QQ==' })).status, 400);
+  assert.equal((await g.get(`/api/chauffeurs/${r.body.id}/piece/recto`)).status, 200);
+  assert.ok((await g.get('/api/chauffeurs?tous=1')).body.find((x) => x.id === r.body.id).piece_recto);
+  const c = await login('commercial@exemple.ma');
+  const liste = await c.get('/api/chauffeurs');
+  if (liste.status === 200) { const x = liste.body.find((y) => y.id === r.body.id); if (x) assert.equal(x.salaire_fixe, undefined); }
+  assert.equal((await c.get(`/api/chauffeurs/${r.body.id}/piece/recto`)).status, 403, 'pièce d\'identité réservée à la gestion de la flotte');
+});
