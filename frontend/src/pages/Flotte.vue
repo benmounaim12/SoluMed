@@ -11,6 +11,7 @@ import { useQueryParam } from '../composables.js';
 import { fmt, qte, fdate, today, MODES_VOYAGE, UNITES_MATERIAU, redimensionner } from '../utils.js';
 
 const onglet = useQueryParam('onglet');
+const modifierCamion = useQueryParam('modifier_camion');
 const importGps = ref(false);
 // Dernier signal du boîtier GPS : en ligne, il y a x h / x j (alerte au-delà de 48 h sans signal)
 function signal(c) {
@@ -75,7 +76,9 @@ onMounted(async () => {
   clients.value = (await api.get('/clients').catch(() => [])).filter((c) => c.type !== 'comptoir');
   if (can('fournisseurs', 'voir')) carrieres.value = await api.get('/fournisseurs').catch(() => []);
   engins.value = await api.get('/engins').catch(() => []);
-  charger();
+  await charger();
+  // Depuis la fiche camion : ouvrir directement sa modification
+  if (modifierCamion.value) { const c = camions.value.find((x) => x.id === modifierCamion.value); modifierCamion.value = ''; if (c) modifier('camions', c); }
 });
 
 // Formulaires
@@ -139,7 +142,7 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
 
     <div v-if="vue === 'camions'" class="card"><div class="tablewrap"><table>
       <thead><tr><th>Code</th><th>Immatriculation</th><th>Marque</th><th>Boîtier GPS</th><th class="num">Kilométrage</th><th class="num">Capacité</th><th>Chauffeur habituel</th><th>Propriété</th><th></th></tr></thead>
-      <tbody><tr v-for="c in camions" :key="c.id" :style="c.actif ? '' : 'opacity:.5'"><td class="mono"><b>{{ c.code }}</b></td><td class="mono">{{ c.immatriculation }}<span v-if="c.gps_id" class="pill green" style="margin-left:6px" title="Relié au boîtier Allo GPS">GPS</span>
+      <tbody><tr v-for="c in camions" :key="c.id" class="row-click" :style="c.actif ? '' : 'opacity:.5'" title="Ouvrir la fiche du camion" @click="$router.push('/camions/' + c.id)"><td class="mono"><b>{{ c.code }}</b></td><td class="mono">{{ c.immatriculation }}<span v-if="c.gps_id" class="pill green" style="margin-left:6px" title="Relié au boîtier Allo GPS">GPS</span>
           <BoutonGps v-if="c.gps_id || c.lien_gps" compact :vehicule="c" style="margin-left:4px" />
           <router-link v-if="c.engin_id" :to="'/parc/' + c.engin_id" class="pill" :class="c.en_location ? 'amber' : 'muted'" style="margin-left:4px;text-decoration:none" title="Aussi au parc de location">{{ c.en_location ? 'En location' : 'Parc location' }}</router-link></td><td>{{ c.marque || '—' }}</td>
         <td><template v-if="c.gps_id">
@@ -149,7 +152,7 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
         <td class="num">{{ c.compteur_km != null ? qte(c.compteur_km) + ' km' : '—' }}</td>
         <td class="num">{{ c.capacite_m3 ? qte(c.capacite_m3) + ' m³' : '' }}{{ c.capacite_t ? ' · ' + qte(c.capacite_t) + ' t' : '' }}</td><td>{{ c.chauffeur_nom || '—' }}<div v-if="c.telephone" class="sub-note">📞 <a :href="'tel:' + c.telephone.replace(/[^+0-9]/g, '')">{{ c.telephone }}</a></div></td>
         <td>{{ c.sous_traitant ? 'Sous-traitant : ' + c.sous_traitant : 'Société' }}<span v-if="c.sous_traitant && couts && c.cout_voyage_st" class="sub-note"> · {{ fmt(c.cout_voyage_st) }} / voyage</span></td>
-        <td style="white-space:nowrap"><router-link class="btn ghost small" :to="'/camions/' + c.id">Situation</router-link>
+        <td style="white-space:nowrap" @click.stop><router-link class="btn amber small" :to="'/camions/' + c.id">Fiche camion</router-link>
           <button v-if="can('flotte', 'modifier')" class="link-btn" style="margin-left:8px" @click="modifier('camions', c)">modifier</button></td></tr>
         <tr v-if="!camions.length"><td colspan="9" class="empty-state">Aucun camion. Importez-les depuis Allo GPS ou ajoutez-les un par un.</td></tr></tbody></table></div></div>
 

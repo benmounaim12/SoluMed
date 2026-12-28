@@ -1,5 +1,5 @@
 <script setup>
-// Situation d'un camion sur une période : voyages de tout-venant, locations (s'il est aussi au parc), recettes, charges et résultat.
+// Fiche camion : identité, GPS, chauffeur, et sa situation sur une période : voyages de tout-venant, locations (s'il est aussi au parc), recettes, charges et résultat.
 import { ref, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api, qs } from '../api.js';
@@ -41,16 +41,28 @@ const voirVoyage = (x) => router.push({ path: '/voyages', query: { voyage: x.id 
     <div v-if="!d" class="loading">Chargement…</div>
     <template v-else>
       <div class="page-head">
-        <div><div class="sub-note"><router-link to="/flotte">← Flotte</router-link></div>
+        <div><div class="sub-note"><router-link :to="{ path: '/flotte', query: { onglet: 'camions' } }">← Camions</router-link> · fiche camion</div>
           <h1>{{ c.code }} · <span class="mono">{{ c.immatriculation }}</span></h1>
           <div class="sub">{{ c.marque || 'Camion' }}<template v-if="c.capacite_m3"> · {{ qte(c.capacite_m3) }} m³</template><template v-if="c.capacite_t"> · {{ qte(c.capacite_t) }} t</template>
             · {{ c.sous_traitant ? 'Sous-traitant : ' + c.sous_traitant : 'Camion de la société' }}<template v-if="c.chauffeur_nom"> · chauffeur habituel {{ c.chauffeur_nom }}</template><template v-if="!c.actif"> · inactif</template></div>
           <div v-if="c.engin_id" class="sub-note">Aussi au parc de location : <router-link :to="'/parc/' + c.engin_id" class="mono">{{ c.engin_code }}</router-link><template v-if="c.hors_service"> · hors service</template></div></div>
         <div class="no-print" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           <BoutonGps v-if="c.gps_id || c.lien_gps" :vehicule="c" />
-          <router-link v-if="can('voyages', 'creer')" class="btn amber" :to="{ path: '/voyages', query: { camion: c.id } }">Voyages de ce camion</router-link>
+          <router-link v-if="can('voyages', 'voir')" class="btn amber" :to="{ path: '/voyages', query: { camion: c.id } }">Voyages de ce camion</router-link>
+          <button v-if="can('flotte', 'modifier')" type="button" class="btn ghost" @click="router.push({ path: '/flotte', query: { onglet: 'camions', modifier_camion: c.id } })">Modifier</button>
           <button type="button" class="btn ghost" @click="imprimer">Imprimer</button>
         </div>
+      </div>
+
+      <div class="card" style="padding:12px 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px 18px">
+        <div><div class="sub-note">Immatriculation</div><b class="mono">{{ c.immatriculation }}</b></div>
+        <div><div class="sub-note">Marque / modèle</div><b>{{ c.marque || '—' }}</b></div>
+        <div><div class="sub-note">Capacité</div><b>{{ [c.capacite_m3 && qte(c.capacite_m3) + ' m³', c.capacite_t && qte(c.capacite_t) + ' t'].filter(Boolean).join(' · ') || '—' }}</b></div>
+        <div><div class="sub-note">Kilométrage</div><b>{{ c.compteur_km != null ? qte(c.compteur_km) + ' km' : '—' }}</b></div>
+        <div><div class="sub-note">Chauffeur habituel</div><b>{{ c.chauffeur_nom || '—' }}</b><div v-if="c.telephone" class="sub-note">📞 <a :href="'tel:' + c.telephone.replace(/\s/g, '')">{{ c.telephone }}</a></div></div>
+        <div><div class="sub-note">Propriété</div><b>{{ c.sous_traitant ? 'Sous-traitant : ' + c.sous_traitant : 'Société' }}</b></div>
+        <div><div class="sub-note">Boîtier GPS</div><b>{{ c.gps_id ? 'Relié à Allo GPS' : c.lien_gps ? 'Lien de suivi' : '—' }}</b><div v-if="c.gps_expire_le" class="sub-note">abonnement jusqu'au {{ fdate(c.gps_expire_le) }}</div></div>
+        <div><div class="sub-note">Parc de location</div><b v-if="c.engin_id"><router-link :to="'/parc/' + c.engin_id" class="mono">{{ c.engin_code }}</router-link></b><b v-else>—</b></div>
       </div>
 
       <div class="card no-print" style="padding:10px 14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
