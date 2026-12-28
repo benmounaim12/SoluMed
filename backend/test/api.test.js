@@ -515,3 +515,19 @@ test('matériaux à d\'autres unités (sac) et situation d\'un camion (voyages, 
     assert.equal(s2.body.camion.engin_id, en.body.id); assert.ok(Array.isArray(s2.body.locations));
   }
 });
+
+test('fiche fournisseur : chargements à la carrière, dépenses en caisse et par un chauffeur', async () => {
+  const g = await login('gerant@exemple.ma');
+  const auj = new Date().toISOString().slice(0, 10);
+  const f = (await g.post('/api/fournisseurs', { nom: 'Carrière Fiche' })).body;
+  const m = (await g.post('/api/materiaux', { code: 'GR-F', libelle: 'Gravette fiche', unite: 'm3', prix_vente_m3: 90, prix_achat_m3: 40, carriere_id: f.id })).body;
+  const cl = (await g.get('/api/clients')).body.find((c) => c.type !== 'comptoir');
+  const k = (await g.post('/api/camions', { code: 'CAM-F1', immatriculation: '66666-A-1', capacite_m3: 20 })).body;
+  assert.equal((await g.post('/api/voyages', { client_id: cl.id, materiau_id: m.id, camion_id: k.id, date: auj, carriere_id: f.id, volume_m3: 20 })).status, 201);
+  await g.post('/api/caisse', { date_ecriture: auj, sens: 'depense', montant: 500, libelle: 'Achat comptant', fournisseur_id: f.id, materiau_id: m.id, quantite: 10 });
+  const r = await g.get(`/api/fournisseurs/${f.id}/fiche?du=${auj}&au=${auj}`);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.resume.voyages, 1); assert.equal(r.body.resume.m3, 20); assert.equal(r.body.resume.cout_voyages, 800);
+  assert.equal(r.body.resume.paye_comptant, 500); assert.equal(r.body.materiaux[0].libelle, 'Gravette fiche');
+  assert.equal((await g.get(`/api/fournisseurs/${f.id}/fiche`)).status, 200, 'sans période');
+});

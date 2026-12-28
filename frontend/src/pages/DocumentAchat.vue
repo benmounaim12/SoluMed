@@ -19,7 +19,7 @@ async function charger() {
   if (!fournisseurs.value.length) fournisseurs.value = await api.get('/fournisseurs');
   if (nouveau.value) {
     doc.value = { type: route.query.type || 'commande_fournisseur', statut: 'brouillon', lignes: [] };
-    Object.assign(form, { type: doc.value.type, fournisseur_id: '', date: today(), numero_fournisseur: '', frais_approche: 0, notes: '', lignes: [] });
+    Object.assign(form, { type: doc.value.type, fournisseur_id: route.query.fournisseur || '', date: today(), numero_fournisseur: '', frais_approche: 0, notes: '', lignes: [] });
     return;
   }
   try {
