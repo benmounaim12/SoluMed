@@ -267,7 +267,7 @@ onMounted(async () => {
       <div v-if="op.nature === 'fonds'" class="field-row"><label>Chauffeur</label>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><select v-model="op.fonds_chauffeur_id" required><option value="">—</option><option v-for="c in listes.chauffeurs.filter((x) => x.actif || x.id === op.fonds_chauffeur_id)" :key="c.id" :value="c.id">{{ c.nom }}{{ c.camion_code ? ' · ' + c.camion_code : '' }}</option></select>
           <span v-if="op.fonds_chauffeur_id && enMain(op.fonds_chauffeur_id) != null" class="sub-note">a en main : <b class="mono">{{ fmt(enMain(op.fonds_chauffeur_id)) }}</b> Dhs</span></div></div>
-      <div class="field-row"><label>Libellé</label><input v-model="op.libelle" maxlength="200" required :placeholder="op.sens === 'recette' ? 'Ex. Livraison tout-venant payée au comptant' : 'Ex. Gasoil camion, péage, avance chauffeur…'"></div>
+      <div class="field-row"><label>Libellé</label><input v-model="op.libelle" maxlength="200" required :placeholder="op.sens === 'recette' ? 'Ex. Livraison tout-venant payée au comptant' : 'Ex. Gasoil camion, péage, achat carrière…'"></div>
       <template v-if="op.nature !== 'fonds' && op.sens === 'depense'">
         <div class="field-row"><label>Fournisseur</label><select v-model="op.fournisseur_id"><option value="">— Autre (à saisir ci-dessous)</option><option v-for="f in fournisseursActifs" :key="f.id" :value="f.id">{{ f.nom }}</option></select></div>
         <div class="field-row"><label>Matériau</label>
@@ -276,9 +276,7 @@ onMounted(async () => {
       </template>
       <div class="field-row"><label>Montant (Dhs)</label><input v-model="op.montant" type="number" min="0.01" step="0.01" required style="width:160px" @input="op.montantTouche = true"></div>
       <div v-if="op.nature !== 'fonds'" class="field-row"><label>Catégorie</label><select v-model="op.categorie_id"><option value="">—</option><option v-for="c in catsSens(op.sens)" :key="c.id" :value="c.id">{{ c.libelle }}</option></select></div>
-      <div v-if="op.nature !== 'fonds' && op.sens === 'depense' && chauffeurs.length" class="field-row"><label>Paie d'un chauffeur</label>
-        <div style="display:flex;gap:8px;flex-wrap:wrap"><select v-model="op.chauffeur_id"><option value="">Non</option><option v-for="c in chauffeurs" :key="c.id" :value="c.id">{{ c.nom }}</option></select>
-          <input v-if="op.chauffeur_id" v-model="op.paie_mois" type="month" required aria-label="Mois de paie"></div></div>
+      <!-- Paie des chauffeurs : suivie à part (une ancienne opération rattachée à une paie le reste à la modification) -->
       <div v-if="op.nature !== 'fonds'" class="field-row"><label>Engin ou camion</label><select v-model="op.vehicule"><option value="">— Aucun (charge générale)</option>
         <optgroup label="Engins du parc"><option v-for="x in vehiculesActifs.filter((v) => v.type === 'engin' || v.id === op.vehicule)" :key="x.id" :value="x.id">{{ libVehicule(x) }}</option></optgroup>
         <optgroup v-if="vehicules.some((v) => v.type === 'camion')" label="Camions de voyages"><option v-for="x in vehiculesActifs.filter((v) => v.type === 'camion')" :key="x.id" :value="x.id">{{ libVehicule(x) }}</option></optgroup></select></div>
