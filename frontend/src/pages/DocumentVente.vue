@@ -114,7 +114,7 @@ const titre = computed(() => (doc.value ? `${TYPES_VENTE[doc.value.type]} ${doc.
         <template v-if="doc.contrat">Contrat de location <router-link :to="'/locations/' + doc.contrat.id" class="chip mono">{{ doc.contrat.numero }}</router-link>
           {{ doc.contrat.engin }} ({{ doc.contrat.engin_code }}) · période du {{ fdate(doc.contrat.du) }} au {{ fdate(doc.contrat.au) }}{{ doc.contrat.finale ? ' · facture finale' : '' }}</template>
         <template v-if="doc.voyages">{{ doc.voyages.nb }} bon(s) de livraison du {{ fdate(doc.voyages.du) }} au {{ fdate(doc.voyages.au) }}
-          <a :href="'/api/voyages-recap/pdf?document=' + doc.id" target="_blank" class="chip">Relevé des bons (PDF)</a></template>
+          <a :href="'/api/voyages-recap/pdf?document=' + doc.id" target="_blank" class="chip">Relevé des BL (PDF)</a></template>
         <template v-if="doc.ordre">Ordre de réparation <router-link :to="'/atelier/' + doc.ordre.id" class="chip mono">{{ doc.ordre.numero }}</router-link> {{ doc.ordre.vehicule || '' }}
           <span class="sub-note">— les pièces sont déjà sorties du stock sur l'ordre de réparation.</span></template>
       </div>

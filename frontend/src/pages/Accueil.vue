@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { api } from '../api.js';
 import { state, can } from '../store.js';
 import { useData } from '../composables.js';
-import { fmt, fdate, qte, TYPES_VENTE, UNITE_VOYAGE, STATUTS_ENGIN, pillEngin } from '../utils.js';
+import { fmt, fdate, qte, TYPES_VENTE, UNITE_VOYAGE, uniteVoyage, STATUTS_ENGIN, pillEngin } from '../utils.js';
 import Icone from '../components/Icone.vue';
 
 const today = new Date().toISOString().slice(0, 10);
@@ -16,7 +16,7 @@ const loues = computed(() => (engins.value || []).filter((e) => e.statut === 'lo
 
 // Grandes tuiles d'action, selon les droits
 const TUILES = [
-  { icone: 'voyages', couleur: '#111111', titre: 'Nouveau voyage', sous: 'Bon de livraison de tout-venant', to: '/voyages', droit: ['voyages', 'creer'] },
+  { icone: 'voyages', couleur: '#111111', titre: 'Nouveau voyage', sous: 'BL de tout-venant', to: '/voyages', droit: ['voyages', 'creer'] },
   { icone: 'facture', couleur: '#7C3AED', titre: 'Facture mensuelle', sous: 'Voyages du mois d\'un client', to: '/voyages', droit: ['voyages', 'valider'] },
   { icone: 'locations', couleur: '#2563EB', titre: 'Louer un engin', sous: 'Contrat, caution, sortie', to: '/locations/nouveau', droit: ['location', 'creer'] },
   { icone: 'reglements', couleur: '#16A34A', titre: 'Encaisser', sous: 'Chèque, LCN, virement, espèces', to: '/reglements', droit: ['reglements', 'creer'] },
@@ -65,7 +65,7 @@ const salut = heure < 18 ? 'Bonjour' : 'Bonsoir';
           <router-link to="/voyages" class="bloc-lien">Tous</router-link></h2>
         <router-link v-for="v in vj.voyages.slice(0, 8)" :key="v.id" to="/voyages" class="ligne-doc">
           <span class="mono"><b>{{ v.camion_immat || v.numero }}</b></span><span class="sub-note">{{ v.heure ? String(v.heure).slice(0, 5) : '' }} · {{ v.materiau_libelle }}</span>
-          <span class="ligne-client">{{ v.client_nom }}{{ v.chantier ? ' — ' + v.chantier : '' }}</span><b class="mono">{{ qte(v.quantite) }} {{ UNITE_VOYAGE[v.mode] }}</b>
+          <span class="ligne-client">{{ v.client_nom }}{{ v.chantier ? ' — ' + v.chantier : '' }}</span><b class="mono">{{ qte(v.quantite) }} {{ uniteVoyage(v) }}</b>
         </router-link>
         <p v-if="!vj.voyages.length" class="sub-note">Aucun voyage saisi aujourd'hui.</p>
       </section>

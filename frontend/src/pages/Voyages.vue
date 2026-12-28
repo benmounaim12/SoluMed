@@ -4,10 +4,11 @@ import BoutonGps from '../components/BoutonGps.vue';
 import { ref, reactive, computed, watch, onMounted } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import Modal from '../components/Modal.vue';
+import NouveauMateriau from '../components/NouveauMateriau.vue';
 import Icone from '../components/Icone.vue';
 import { api, qs } from '../api.js';
 import { can, notify, confirmDialog, refresh, state } from '../store.js';
-import { fmt, qte, fdate, today, downloadCSV, MODES_VOYAGE, UNITE_VOYAGE, STATUTS_VOYAGE, pillVoyage } from '../utils.js';
+import { fmt, qte, fdate, today, downloadCSV, MODES_VOYAGE, UNITE_VOYAGE, uniteVoyage, UNITE_COURTE, STATUTS_VOYAGE, pillVoyage } from '../utils.js';
 
 const router = useRouter(), route = useRoute();
 const debutMois = () => today().slice(0, 8) + '01';
@@ -36,6 +37,7 @@ onMounted(async () => {
   clients.value = cl.filter((c) => c.type !== 'comptoir'); materiaux.value = m; camions.value = ca; chauffeurs.value = ch;
   if (can('fournisseurs', 'voir')) carrieres.value = await api.get('/fournisseurs').catch(() => []);
   // Depuis la fiche client : voyages de ce client (ce mois), ou nouveau voyage pour lui
+  if (route.query.camion && camions.value.some((c) => c.id === route.query.camion)) { f.camion = route.query.camion; router.replace({ query: {} }); }
   if (route.query.client && clients.value.some((c) => c.id === route.query.client)) {
     f.client = route.query.client; f.du = debutMois(); f.au = today();
     if (route.query.nouveau && can('voyages', 'creer')) { ouvrir(); v.value.client_id = route.query.client; proposer(); }
@@ -64,20 +66,31 @@ async function proposer() {
 watch(() => [v.value?.client_id, v.value?.materiau_id, v.value?.chantier], () => { if (v.value && !v.value.id) { v.value.mode = ''; proposer(); } });
 watch(() => v.value?.camion_id, (id) => { const c = camions.value.find((x) => x.id === id); if (c && v.value && !v.value.id) v.value.chauffeur_id = c.chauffeur_id || ''; });
 const camionChoisi = computed(() => camions.value.find((x) => x.id === v.value?.camion_id));
+// Matériau choisi : son unité ; « à l'unité » seulement pour un matériau qui n'est ni au m³ ni à la tonne
+const matChoisi = computed(() => materiaux.value.find((m) => m.id === v.value?.materiau_id));
+const modeEffectif = computed(() => v.value?.mode || propose.value?.mode || 'm3');
+const modesPossibles = computed(() => Object.entries(MODES_VOYAGE).filter(([k]) => (k === 'unite' ? matChoisi.value && !['m3', 'tonne'].includes(matChoisi.value.unite) : !(k !== 'voyage' && matChoisi.value && !['m3', 'tonne'].includes(matChoisi.value.unite)))));
+const uniteSaisie = computed(() => uniteVoyage({ mode: modeEffectif.value, materiau_unite: matChoisi.value?.unite }));
+// « + Nouveau matériau » dans la liste : création rapide, puis il est choisi
+const nouveauMat = ref(false);
+let matAvant = '';
+watch(() => v.value?.materiau_id, (id, avant) => { if (id === '__nouveau') { matAvant = avant || ''; v.value.materiau_id = matAvant; nouveauMat.value = true; } });
+function materiauCree(m) { materiaux.value = [...materiaux.value, m].sort((a, b) => a.libelle.localeCompare(b.libelle, 'fr')); nouveauMat.value = false; if (v.value) v.value.materiau_id = m.id; }
 const montant = computed(() => {
   const x = v.value; if (!x) return 0;
-  const q = Number(x.quantite || (x.mode === 'voyage' ? 1 : x.mode === 'm3' ? (x.volume_m3 || camionChoisi.value?.capacite_m3 || 0) : (x.poids_t || 0)));
+  const md = modeEffectif.value;
+  const q = Number(x.quantite || (md === 'voyage' ? 1 : md === 'm3' ? (x.volume_m3 || camionChoisi.value?.capacite_m3 || 0) : md === 'tonne' ? (x.poids_t || 0) : 0));
   return Math.round(q * Number(x.prix_unitaire || 0) * 100) / 100 * (x.id ? 1 : Number(x.nombre || 1));
 });
 async function enregistrer() {
   const x = v.value;
   if (x.id) await api.put('/voyages/' + x.id, x);
   else if (Number(x.nombre) > 1) { await api.post('/voyages/serie', x); notify(`${x.nombre} voyages enregistrés.`); }
-  else { const r = await api.post('/voyages', x); notify(`Bon ${r.numero} enregistré.`); }
+  else { const r = await api.post('/voyages', x); notify(`BL ${r.numero} enregistré.`); }
   refresh();
 }
 async function annuler(x) {
-  if (!(await confirmDialog(`Annuler le bon ${x.numero} ?`, 'Annuler le bon'))) return;
+  if (!(await confirmDialog(`Annuler le BL ${x.numero} ?`, 'Annuler le BL'))) return;
   try { await api.post(`/voyages/${x.id}/annuler`, {}); refresh(); } catch (e) { notify(e.message); }
 }
 const bon = (x, prix = false) => window.open(`/api/voyages/${x.id}/pdf${prix ? '?prix=1' : ''}`, '_blank');
@@ -99,7 +112,7 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
 <template>
   <div class="page active">
     <div class="page-head">
-      <div><h1>Voyages de tout-venant</h1><div class="sub">Bons de livraison : camion, chauffeur, matériau, quantité. Facture mensuelle récapitulative par client.</div></div>
+      <div><h1>Voyages de tout-venant</h1><div class="sub">BL : camion, chauffeur, matériau, quantité. Facture mensuelle récapitulative par client.</div></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <BoutonGps />
         <button v-if="can('voyages', 'exporter')" class="btn ghost" @click="exporter">Exporter</button>
@@ -117,7 +130,7 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
       <select v-model="f.client" aria-label="Client"><option value="">Tous les clients</option><option v-for="c in clients" :key="c.id" :value="c.id">{{ c.nom }}</option></select>
       <select v-model="f.camion" aria-label="Camion"><option value="">Tous les camions</option><option v-for="c in camions" :key="c.id" :value="c.id">{{ c.code }} — {{ c.immatriculation }}</option></select>
       <select v-model="f.statut" aria-label="Statut"><option value="">Tous statuts</option><option v-for="(l, k) in STATUTS_VOYAGE" :key="k" :value="k">{{ l }}</option></select>
-      <input v-model="f.q" placeholder="N° de bon, chantier, immatriculation" style="flex:1;min-width:200px;padding:8px 10px">
+      <input v-model="f.q" placeholder="N° de BL, chantier, immatriculation" style="flex:1;min-width:200px;padding:8px 10px">
       <button v-if="f.client && !f.a_facturer" class="btn ghost small" @click="releve">Relevé PDF</button>
     </div>
 
@@ -134,7 +147,7 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
     <div v-if="erreur" class="inline-error">{{ erreur }}</div>
 
     <div class="card"><div class="tablewrap"><table>
-      <thead><tr><th>Bon</th><th>Date</th><th>Client / chantier</th><th>Matériau</th><th>Camion / chauffeur</th><th class="num">Quantité</th><th class="num">Total HT</th><th v-if="couts" class="num">Marge</th><th>Statut</th><th></th></tr></thead>
+      <thead><tr><th>BL</th><th>Date</th><th>Client / chantier</th><th>Matériau</th><th>Camion / chauffeur</th><th class="num">Quantité</th><th class="num">Total HT</th><th v-if="couts" class="num">Marge</th><th>Statut</th><th></th></tr></thead>
       <tbody>
         <tr v-for="x in data?.voyages || []" :key="x.id" :style="x.statut === 'annule' ? 'opacity:.5' : ''">
           <td class="mono"><b>{{ x.numero }}</b><div v-if="x.bon_carriere" class="sub-note">carrière n° {{ x.bon_carriere }}</div></td>
@@ -142,13 +155,13 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
           <td>{{ x.client_nom }}<div class="sub-note">{{ x.chantier || '—' }}</div></td>
           <td>{{ x.materiau_libelle }}</td>
           <td><span class="mono">{{ x.camion_immat || '—' }}</span><div class="sub-note">{{ x.chauffeur_nom || '' }}</div></td>
-          <td class="num mono">{{ qte(x.quantite) }} {{ UNITE_VOYAGE[x.mode] }}<div class="sub-note">{{ fmt(x.prix_unitaire) }} / {{ UNITE_VOYAGE[x.mode] }}</div></td>
+          <td class="num mono">{{ qte(x.quantite) }} {{ uniteVoyage(x) }}<div class="sub-note">{{ fmt(x.prix_unitaire) }} / {{ uniteVoyage(x) }}</div></td>
           <td class="num mono"><b>{{ fmt(x.montant_ht) }}</b></td>
           <td v-if="couts" class="num mono" :style="{ color: x.marge_ht < 0 ? 'var(--red)' : '' }">{{ fmt(x.marge_ht) }}</td>
           <td><span class="pill" :class="pillVoyage[x.statut]">{{ STATUTS_VOYAGE[x.statut] }}</span>
             <div v-if="x.document_id" class="sub-note"><router-link :to="'/ventes/' + x.document_id" class="mono">{{ x.facture_numero || 'facture brouillon' }}</router-link></div></td>
           <td style="white-space:nowrap">
-            <button class="link-btn" title="Bon de livraison à faire signer" @click="bon(x)">bon</button>
+            <button class="link-btn" title="BL à faire signer au chantier" @click="bon(x)">BL</button>
             <template v-if="!x.document_id && x.statut !== 'annule'">
               <button v-if="can('voyages', 'modifier')" class="link-btn" style="margin-left:6px" @click="ouvrir(x)">modifier</button>
               <button v-if="can('voyages', 'modifier')" class="link-btn" style="margin-left:6px" @click="annuler(x)">annuler</button></template>
@@ -158,12 +171,13 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
       </tbody>
     </table></div></div>
 
-    <Modal v-if="v" wide :title="v.id ? 'Modifier le bon ' + v.numero : 'Nouveau voyage'" :submit-label="v.id ? 'Enregistrer' : Number(v.nombre) > 1 ? `Enregistrer ${v.nombre} voyages` : 'Enregistrer le bon'" :on-submit="enregistrer" @close="v = null">
+    <Modal v-if="v" wide :title="v.id ? 'Modifier le BL ' + v.numero : 'Nouveau voyage'" :submit-label="v.id ? 'Enregistrer' : Number(v.nombre) > 1 ? `Enregistrer ${v.nombre} voyages` : 'Enregistrer le bon'" :on-submit="enregistrer" @close="v = null">
       <div class="grid2">
         <div class="field-row"><label>Date</label><input v-model="v.date" type="date" required><input v-model="v.heure" type="time" style="width:110px;margin-left:6px" aria-label="Heure"></div>
         <div class="field-row"><label>Client *</label><select v-model="v.client_id" required><option value="">— Choisir —</option><option v-for="c in clients" :key="c.id" :value="c.id">{{ c.nom }}</option></select></div>
         <div class="field-row"><label>Chantier</label><input v-model="v.chantier" list="chantiers-voyage" placeholder="Lieu de livraison"></div>
-        <div class="field-row"><label>Matériau *</label><select v-model="v.materiau_id" required><option v-for="m in materiaux" :key="m.id" :value="m.id">{{ m.libelle }}</option></select></div>
+        <div class="field-row"><label>Matériau *</label><select v-model="v.materiau_id" required><option v-for="m in materiaux" :key="m.id" :value="m.id">{{ m.libelle }}{{ ['m3', 'tonne'].includes(m.unite) ? '' : ' (' + UNITE_COURTE[m.unite] + ')' }}</option>
+          <option v-if="can('flotte', 'creer')" value="__nouveau">+ Nouveau matériau…</option></select></div>
         <div class="field-row"><label>Camion</label><select v-model="v.camion_id"><option value="">—</option>
           <option v-for="c in camions" :key="c.id" :value="c.id">{{ c.code }} — {{ c.immatriculation }}{{ c.capacite_m3 ? ` (${qte(c.capacite_m3)} m³)` : '' }}{{ c.sous_traitant ? ' · ' + c.sous_traitant : '' }}{{ c.en_location ? ' · en location' : '' }}</option></select></div>
         <div v-if="camionChoisi?.en_location" class="field-row"><label></label><span class="sub-note" style="color:#B42318">Ce camion est actuellement en location ({{ camionChoisi.engin_code }}).</span></div>
@@ -173,9 +187,10 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
       </div>
       <h3 style="font-size:14px;margin:12px 0 4px">Quantité et prix</h3>
       <div class="grid2">
-        <div class="field-row"><label>Facturé</label><select v-model="v.mode" @change="proposer"><option value="">{{ propose ? MODES_VOYAGE[propose.mode] + ' (proposé)' : '—' }}</option><option v-for="(l, k) in MODES_VOYAGE" :key="k" :value="k">{{ l }}</option></select></div>
+        <div class="field-row"><label>Facturé</label><select v-model="v.mode" @change="proposer"><option value="">{{ propose ? MODES_VOYAGE[propose.mode] + ' (proposé)' : '—' }}</option><option v-for="[k, l] in modesPossibles" :key="k" :value="k">{{ l }}</option></select></div>
         <div class="field-row"><label>Prix HT</label><input v-model="v.prix_unitaire" type="number" min="0" step="0.01" style="width:120px" required>
-          <span class="sub-note" style="margin-left:6px">/ {{ UNITE_VOYAGE[v.mode || propose?.mode || 'm3'] }}{{ propose?.source ? ' · ' + propose.source : '' }}</span></div>
+          <span class="sub-note" style="margin-left:6px">/ {{ uniteSaisie }}{{ propose?.source ? ' · ' + propose.source : '' }}</span></div>
+        <div v-if="modeEffectif === 'unite'" class="field-row"><label>Quantité livrée</label><input v-model="v.quantite" type="number" min="0.01" step="0.01" style="width:110px" required><span class="sub-note" style="margin-left:6px">{{ uniteSaisie }}</span></div>
         <div class="field-row"><label>Volume (m³)</label><input v-model="v.volume_m3" type="number" min="0" step="0.5" style="width:110px" :placeholder="camionChoisi?.capacite_m3 ? qte(camionChoisi.capacite_m3) : ''"></div>
         <div class="field-row"><label>Poids (t)</label><input v-model="v.poids_t" type="number" min="0" step="0.01" style="width:110px" :required="(v.mode || propose?.mode) === 'tonne'"><span class="sub-note" style="margin-left:6px">bon de pesée</span></div>
         <div class="field-row"><label>Réceptionnaire</label><input v-model="v.signe_par" maxlength="120" placeholder="nom de la personne au chantier"></div>
@@ -186,8 +201,9 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
       <datalist id="chantiers-voyage"><option v-for="c in chantiers" :key="c" :value="c" /></datalist>
     </Modal>
 
+    <NouveauMateriau v-if="nouveauMat" @close="nouveauMat = false" @cree="materiauCree" />
     <Modal v-if="fm" title="Facture mensuelle récapitulative" submit-label="Préparer la facture" :on-submit="facturer" @close="fm = null">
-      <p class="sub-note">Tous les voyages livrés et pas encore facturés du client sur la période sont regroupés : une ligne par matériau, chantier et prix. Le relevé détaillé des bons s'imprime en annexe.</p>
+      <p class="sub-note">Tous les voyages livrés et pas encore facturés du client sur la période sont regroupés : une ligne par matériau, chantier et prix. Le relevé détaillé des BL s'imprime en annexe.</p>
       <div class="field-row"><label>Client</label><select v-model="fm.client_id" required><option value="">— Choisir —</option><option v-for="c in clients" :key="c.id" :value="c.id">{{ c.nom }}</option></select></div>
       <div class="field-row"><label>Du</label><input v-model="fm.du" type="date" required></div>
       <div class="field-row"><label>Au</label><input v-model="fm.au" type="date" required></div>

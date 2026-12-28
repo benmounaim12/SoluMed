@@ -2,10 +2,11 @@
 // Registre de caisse : toutes les recettes et dépenses saisies librement, solde courant, visa du gérant, export et impression.
 import { ref, computed, watch, onMounted } from 'vue';
 import Modal from '../components/Modal.vue';
+import NouveauMateriau from '../components/NouveauMateriau.vue';
 import Icone from '../components/Icone.vue';
 import { api, qs } from '../api.js';
 import { can, notify, confirmDialog } from '../store.js';
-import { fmt, fdate, fdatetime, today, downloadCSV } from '../utils.js';
+import { fmt, fdate, fdatetime, today, downloadCSV, UNITE_COURTE } from '../utils.js';
 
 const MODES = { especes: 'Espèces', cheque: 'Chèque', virement: 'Virement', effet: 'Effet' };
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -24,10 +25,13 @@ const du = ref(d0), au = ref(a0), recherche = ref(''), sens = ref(''), categorie
 const listes = ref({ fournisseurs: [], materiaux: [], chauffeurs: [] });
 const fournisseursActifs = computed(() => listes.value.fournisseurs.filter((f) => f.actif || f.id === op.value?.fournisseur_id || f.id === dep.value?.fournisseur_id));
 const materiauxActifs = computed(() => listes.value.materiaux.filter((m) => m.actif || m.id === op.value?.materiau_id || m.id === dep.value?.materiau_id));
-const unite = (m) => (m?.unite === 'tonne' ? 't' : 'm³');
+const unite = (m) => UNITE_COURTE[m?.unite] || 'm³';
 const matDe = (id) => listes.value.materiaux.find((m) => m.id === id);
 // Matériau choisi : la carrière habituelle devient le fournisseur, et le montant est proposé (prix d'achat × quantité)
+// « + Nouveau matériau » dans la liste : création rapide, puis il est choisi
+const nouveauMatPour = ref(null);
 function majMateriau(o) {
+  if (o.materiau_id === '__nouveau') { o.materiau_id = ''; nouveauMatPour.value = o; return; }
   const m = matDe(o.materiau_id); if (!m) return;
   if (!o.fournisseur_id && m.carriere_id) o.fournisseur_id = m.carriere_id;
   if (m.prix_achat && Number(o.quantite) > 0 && !o.montantTouche) o.montant = Math.round(m.prix_achat * Number(o.quantite) * 100) / 100;
@@ -235,7 +239,7 @@ onMounted(async () => {
             <span v-if="e.vehicule" class="chip fg">🚜 {{ e.vehicule }}</span>
             <span v-if="e.chauffeur_nom" class="chip fg">👷 Paie {{ e.chauffeur_nom }} · {{ e.paie_mois_txt }}</span>
             <span v-if="e.fonds_chauffeur_nom" class="chip fg" style="cursor:pointer" title="Voir les fonds de ce chauffeur" @click="ouvrirFiche(e.fonds_chauffeur_id)">💼 {{ e.sens === 'depense' ? 'Fonds remis à' : 'Reliquat rendu par' }} {{ e.fonds_chauffeur_nom }}</span>
-            <span v-if="e.materiau_libelle" class="chip">⛰ {{ e.materiau_libelle }}<template v-if="e.quantite"> · {{ String(e.quantite).replace('.', ',') }} {{ e.materiau_unite === 'tonne' ? 't' : 'm³' }}</template></span>
+            <span v-if="e.materiau_libelle" class="chip">⛰ {{ e.materiau_libelle }}<template v-if="e.quantite"> · {{ String(e.quantite).replace('.', ',') }} {{ UNITE_COURTE[e.materiau_unite] || 'm³' }}</template></span>
             <span v-if="e.categorie" class="chip">{{ e.categorie }}</span>
             <span v-if="e.tiers" class="chip">{{ e.fournisseur_id ? '🏭 ' : '' }}{{ e.tiers }}</span>
             <span v-if="e.mode !== 'especes'" class="chip">{{ MODES[e.mode] }}<template v-if="e.reference"> · n° {{ e.reference }}</template></span>
@@ -274,7 +278,7 @@ onMounted(async () => {
       <template v-if="op.nature !== 'fonds' && op.sens === 'depense' && !estPaie(op)">
         <div class="field-row"><label>Fournisseur</label><select v-model="op.fournisseur_id"><option value="">— Autre (à saisir ci-dessous)</option><option v-for="f in fournisseursActifs" :key="f.id" :value="f.id">{{ f.nom }}</option></select></div>
         <div class="field-row"><label>Matériau</label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select v-model="op.materiau_id" @change="majMateriau(op)"><option value="">— Aucun</option><option v-for="m in materiauxActifs" :key="m.id" :value="m.id">{{ m.libelle }}</option></select>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select v-model="op.materiau_id" @change="majMateriau(op)"><option value="">— Aucun</option><option v-for="m in materiauxActifs" :key="m.id" :value="m.id">{{ m.libelle }}</option><option v-if="can('flotte', 'creer')" value="__nouveau">+ Nouveau matériau…</option></select>
             <template v-if="op.materiau_id"><input v-model="op.quantite" type="number" min="0.01" step="0.01" placeholder="Quantité" style="width:110px" aria-label="Quantité" @input="majMateriau(op)"> <span class="sub-note">{{ unite(matDe(op.materiau_id)) }}</span></template></div></div>
       </template>
       <div class="field-row"><label>Montant (Dhs)</label><input v-model="op.montant" type="number" min="0.01" step="0.01" required style="width:160px" @input="op.montantTouche = true"></div>
@@ -312,7 +316,7 @@ onMounted(async () => {
             <td><b>{{ m.libelle }}</b><div>
               <span class="chip" :class="{ fg: m.type !== 'depense' }">{{ m.type === 'remise' ? '💼 Remis par la caisse' : m.type === 'retour' ? '↩ Rendu à la caisse' : m.categorie || 'Dépense' }}</span>
               <span v-if="m.fournisseur" class="chip">🏭 {{ m.fournisseur }}</span>
-              <span v-if="m.materiau" class="chip">⛰ {{ m.materiau }}<template v-if="m.quantite"> · {{ String(m.quantite).replace('.', ',') }} {{ m.unite === 'tonne' ? 't' : 'm³' }}</template></span>
+              <span v-if="m.materiau" class="chip">⛰ {{ m.materiau }}<template v-if="m.quantite"> · {{ String(m.quantite).replace('.', ',') }} {{ UNITE_COURTE[m.unite] || 'm³' }}</template></span>
               <span v-if="m.vehicule" class="chip fg">🚚 {{ m.vehicule }}</span>
               <span v-if="m.reference" class="chip">Bon n° {{ m.reference }}</span>
               <span v-if="m.saisi_par" class="chip">{{ m.saisi_par }}</span></div>
@@ -334,7 +338,7 @@ onMounted(async () => {
       <div class="field-row"><label>Catégorie</label><select v-model="dep.categorie_id"><option value="">—</option><option v-for="c in catsSens('depense').filter((x) => x.libelle !== 'Salaires et avances chauffeurs')" :key="c.id" :value="c.id">{{ c.libelle }}</option></select></div>
       <div class="field-row"><label>Fournisseur</label><select v-model="dep.fournisseur_id"><option value="">—</option><option v-for="f in fournisseursActifs" :key="f.id" :value="f.id">{{ f.nom }}</option></select></div>
       <div class="field-row"><label>Matériau</label>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select v-model="dep.materiau_id" @change="majMateriau(dep)"><option value="">— Aucun</option><option v-for="m in materiauxActifs" :key="m.id" :value="m.id">{{ m.libelle }}</option></select>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select v-model="dep.materiau_id" @change="majMateriau(dep)"><option value="">— Aucun</option><option v-for="m in materiauxActifs" :key="m.id" :value="m.id">{{ m.libelle }}</option><option v-if="can('flotte', 'creer')" value="__nouveau">+ Nouveau matériau…</option></select>
           <template v-if="dep.materiau_id"><input v-model="dep.quantite" type="number" min="0.01" step="0.01" placeholder="Quantité" style="width:110px" aria-label="Quantité" @input="majMateriau(dep)"> <span class="sub-note">{{ unite(matDe(dep.materiau_id)) }}</span></template></div></div>
       <div class="field-row"><label>Montant payé (Dhs)</label><input v-model="dep.montant" type="number" min="0.01" step="0.01" required style="width:160px" @input="dep.montantTouche = true"></div>
       <div class="field-row"><label>Libellé</label><input v-model="dep.libelle" maxlength="200" placeholder="facultatif si fournisseur ou matériau choisi (ex. Gasoil, péage Fès-Meknès…)"></div>
@@ -345,6 +349,7 @@ onMounted(async () => {
       <div class="field-row"><label>Remarque</label><input v-model="dep.remarque" maxlength="500"></div>
     </Modal>
 
+    <NouveauMateriau v-if="nouveauMatPour" @close="nouveauMatPour = null" @cree="(m) => { listes.materiaux = [...listes.materiaux, { ...m, prix_achat: m.prix_achat_m3 != null && m.prix_achat_m3 !== '' ? Number(m.prix_achat_m3) : null }]; nouveauMatPour.materiau_id = m.id; majMateriau(nouveauMatPour); nouveauMatPour = null; }" />
     <Modal v-if="reglages" title="Réglages du registre de caisse" wide :on-submit="enregistrerOuverture" submit-label="Enregistrer le solde d'ouverture" @close="reglages = null">
       <h4 style="margin:0 0 6px">Solde d'ouverture</h4>
       <div class="sub-note" style="margin-bottom:8px">L'argent présent dans la caisse au démarrage du registre. Les opérations commencent à cette date.</div>

@@ -71,8 +71,14 @@ export const pillEngin = { disponible: 'done', loue: 'info', atelier: 'pending',
 export const pillContrat = { brouillon: 'muted', en_cours: 'info', clos: 'done', annule: 'overdue' };
 export const pillOR = { ouvert: 'muted', en_cours: 'info', termine: 'pending', facture: 'done', annule: 'overdue' };
 
-export const MODES_VOYAGE = { voyage: 'Au voyage', m3: 'Au m³', tonne: 'À la tonne' };
-export const UNITE_VOYAGE = { voyage: 'voyage(s)', m3: 'm³', tonne: 't' };
+export const MODES_VOYAGE = { voyage: 'Au voyage', m3: 'Au m³', tonne: 'À la tonne', unite: 'À l\'unité du matériau' };
+export const UNITE_VOYAGE = { voyage: 'voyage(s)', m3: 'm³', tonne: 't', unite: 'unité(s)' };
+// Unités des matériaux (BTP) : libellé long (formulaires) et court (quantités)
+export const UNITES_MATERIAU = { m3: 'Mètre cube (m³)', tonne: 'Tonne (t)', kg: 'Kilogramme (kg)', sac: 'Sac', big_bag: 'Big bag', unite: 'Unité / pièce', litre: 'Litre', m2: 'Mètre carré (m²)', ml: 'Mètre linéaire (ml)' };
+export const UNITE_COURTE = { m3: 'm³', tonne: 't', kg: 'kg', sac: 'sac(s)', big_bag: 'big bag(s)', unite: 'unité(s)', litre: 'litre(s)', m2: 'm²', ml: 'ml' };
+// Unité d'un voyage : celle du mode, ou celle du matériau quand il est facturé à l'unité
+export const uniteVoyage = (x) => (x?.mode === 'unite' ? UNITE_COURTE[x.materiau_unite] || 'unité(s)' : UNITE_VOYAGE[x?.mode] || '');
+export const modeMateriau = (u) => (u === 'm3' || u === 'tonne' ? u : 'unite');
 export const STATUTS_VOYAGE = { prevu: 'Prévu', livre: 'Livré', facture: 'Facturé', annule: 'Annulé' };
 export const pillVoyage = { prevu: 'muted', livre: 'info', facture: 'done', annule: 'overdue' };
 

@@ -73,7 +73,7 @@ export async function pdfVente(d, { prix = false } = {}) {
   if (d.sources?.length) refs.push(`${d.type === 'facture' ? 'Livraisons' : 'Origine'} : ${d.sources.map((s) => s.numero).join(', ')}`);
   if (d.type === 'avoir' && d.origine_numero) refs.push(`Facture d'origine : ${d.origine_numero}`);
   if (d.contrat) refs.push(`Contrat de location ${d.contrat.numero} — ${d.contrat.engin} (${d.contrat.engin_code})`);
-  if (d.voyages) refs.push(`${d.voyages.nb} bon(s) de livraison du ${jj(d.voyages.du)} au ${jj(d.voyages.au)} — détail dans le relevé joint`);
+  if (d.voyages) refs.push(`${d.voyages.nb} BL du ${jj(d.voyages.du)} au ${jj(d.voyages.au)} — détail dans le relevé joint`);
   if (d.ordre) refs.push(`Ordre de réparation ${d.ordre.numero}${d.ordre.vehicule ? ' — ' + d.ordre.vehicule : ''}${d.ordre.immatriculation ? ' · ' + d.ordre.immatriculation : ''}`);
   if (d.reference_client && !d.contrat && !d.ordre) refs.push(`Votre référence : ${d.reference_client}`);
   if (d.motif) refs.push(`Motif : ${d.motif}`);
@@ -315,26 +315,29 @@ export async function pdfOrdre(o, { prix = true } = {}) {
 }
 
 // ---------------------------------------------------------------- Tout-venant
-const UNITE_V = { voyage: 'voyage', m3: 'm³', tonne: 't' };
+const UNITE_V0 = { voyage: 'voyage', m3: 'm³', tonne: 't' };
+const UNITES_MAT = { m3: 'm³', tonne: 't', kg: 'kg', sac: 'sac', big_bag: 'big bag', unite: 'unité', litre: 'litre', m2: 'm²', ml: 'ml' };
+// Unité affichée d'un voyage : celle du mode, ou celle du matériau pour un voyage « à l'unité »
+const uniteV = (v) => (v.mode === 'unite' ? UNITES_MAT[v.materiau_unite] || 'unité' : UNITE_V0[v.mode]);
 // Bon de livraison d'un voyage : à faire signer au chantier (prix masqués par défaut)
 export async function pdfBonVoyage(v, { prix = false } = {}) {
   const soc = (await q('SELECT * FROM parametres_societe WHERE id = 1')).rows[0];
   const infos = [`Date : ${jj(v.date)}${v.heure ? ' à ' + String(v.heure).slice(0, 5) : ''}`];
   const lignes = [
     kv('Matériau', `${v.materiau_libelle} (${v.materiau_code})`),
-    kv('Quantité', `${nq(v.quantite)} ${UNITE_V[v.mode]}${v.volume_m3 ? ` · ${nq(v.volume_m3)} m³` : ''}${v.poids_t ? ` · ${nq(v.poids_t)} t` : ''}`),
+    kv('Quantité', `${nq(v.quantite)} ${uniteV(v)}${v.volume_m3 ? ` · ${nq(v.volume_m3)} m³` : ''}${v.poids_t ? ` · ${nq(v.poids_t)} t` : ''}`),
     kv('Chantier', v.chantier), kv('Camion', [v.camion_code, v.camion_immat].filter(Boolean).join(' — ')), kv('Chauffeur', v.chauffeur_nom),
     kv('Carrière', v.carriere_nom), kv('Bon de chargement / pesée', v.bon_carriere),
   ];
-  if (prix) lignes.push(kv('Prix HT', `${n2(v.prix_unitaire)} Dhs / ${UNITE_V[v.mode]} — total ${n2(v.montant_ht)} Dhs HT`));
+  if (prix) lignes.push(kv('Prix HT', `${n2(v.prix_unitaire)} Dhs / ${uniteV(v)} — total ${n2(v.montant_ht)} Dhs HT`));
   const content = [
-    ...entete(soc, 'Bon de livraison', v.numero, infos),
+    ...entete(soc, 'BL', v.numero, infos),
     { columns: [{ width: '*', ...blocTiers('CLIENT', [{ text: v.client_nom, bold: true, fontSize: 11 }, v.chantier ? { text: 'Chantier : ' + v.chantier } : null]) }], margin: [0, 0, 0, 12] },
     tableau(lignes, [150, '*']),
     { text: 'Le réceptionnaire reconnaît avoir reçu la marchandise ci-dessus en bon état et en quantité conforme.', color: ACIER, fontSize: 8, margin: [0, 12, 0, 0] },
     signatures('Chauffeur — ' + (v.chauffeur_nom || ''), 'Réceptionnaire au chantier — nom et signature' + (v.signe_par ? '\n' + v.signe_par : '')),
   ];
-  return enPdf(docDef(soc, 'Bon de livraison', v.numero, v.statut === 'annule' ? 'annule' : 'livre', content));
+  return enPdf(docDef(soc, 'BL', v.numero, v.statut === 'annule' ? 'annule' : 'livre', content));
 }
 
 // Relevé des voyages (annexe de la facture mensuelle, ou relevé d'un client sur une période)
@@ -342,12 +345,12 @@ export async function pdfRecapVoyages(rows, { document = null, du = null, au = n
   const soc = (await q('SELECT * FROM parametres_societe WHERE id = 1')).rows[0];
   const c = rows[0];
   const infos = [document ? `Annexe à la facture ${document.numero || '(brouillon)'}` : `Période du ${jj(du)} au ${jj(au)}`];
-  const body = [[cellH('Date'), cellH('Bon'), cellH('Chantier'), cellH('Matériau'), cellH('Camion'), cellH('Qté', 'right'), cellH('P.U. HT', 'right'), cellH('Total HT', 'right')]];
+  const body = [[cellH('Date'), cellH('BL'), cellH('Chantier'), cellH('Matériau'), cellH('Camion'), cellH('Qté', 'right'), cellH('P.U. HT', 'right'), cellH('Total HT', 'right')]];
   let total = 0;
   for (const v of rows) {
     total += Number(v.montant_ht);
     body.push([jj(v.date), { text: v.numero, fontSize: 7.5 }, v.chantier || '', v.materiau_libelle, v.camion_immat || '',
-      { text: `${nq(v.quantite)} ${UNITE_V[v.mode]}`, alignment: 'right' }, { text: n2(v.prix_unitaire), alignment: 'right' }, { text: n2(v.montant_ht), alignment: 'right' }]);
+      { text: `${nq(v.quantite)} ${uniteV(v)}`, alignment: 'right' }, { text: n2(v.prix_unitaire), alignment: 'right' }, { text: n2(v.montant_ht), alignment: 'right' }]);
   }
   body.push([{ text: `${rows.length} voyage(s)`, bold: true, colSpan: 7 }, '', '', '', '', '', '', { text: n2(total), bold: true, alignment: 'right' }]);
   const content = [

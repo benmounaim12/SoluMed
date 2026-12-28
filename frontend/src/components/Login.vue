@@ -18,7 +18,7 @@ async function submit() {
       <div class="cx-marque"><BrandMark :height="56" /><span>{{ brand.nom.toUpperCase() }}<small>{{ brand.sous }}</small></span></div>
       <h1>Engins BTP<br>et tout-venant</h1>
       <ul>
-        <li><span class="cx-ic"><Icone nom="voyages" :taille="18" /></span>Voyages de tout-venant : bons de livraison et facture du mois</li>
+        <li><span class="cx-ic"><Icone nom="voyages" :taille="18" /></span>Voyages de tout-venant : BL et facture du mois</li>
         <li><span class="cx-ic"><Icone nom="locations" :taille="18" /></span>Parc d'engins, contrats de location et cautions</li>
         <li><span class="cx-ic"><Icone nom="banque" :taille="18" /></span>Encaissements, banque et marges à jour</li>
       </ul>

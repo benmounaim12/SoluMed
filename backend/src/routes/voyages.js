@@ -25,6 +25,10 @@ const telephone = (v) => {
   if (t && !/^[+0-9 ().-]{6,40}$/.test(t)) throw bad('Numéro de téléphone invalide (chiffres, espaces, + seulement).');
   return t;
 };
+// Unités des matériaux ; un matériau qui n'est ni au m³ ni à la tonne se facture « à l'unité du matériau » (mode 'unite')
+const UNITES = ['m3', 'tonne', 'kg', 'sac', 'big_bag', 'unite', 'litre', 'm2', 'ml'];
+const MODES = ['voyage', 'm3', 'tonne', 'unite'];
+const modeMateriau = (u) => (u === 'm3' || u === 'tonne' ? u : 'unite');
 const REF = {
   materiaux: {
     cols: ['code', 'libelle', 'unite', 'prix_vente_m3', 'prix_achat_m3', 'carriere_id', 'taux_tva', 'actif'],
@@ -32,7 +36,7 @@ const REF = {
       const code = str(b.code, 30), libelle = str(b.libelle, 200);
       if (!code || !libelle) throw bad('Indique le code et le libellé du matériau.');
       if (b.carriere_id && !isUuid(b.carriere_id)) throw bad('Carrière invalide.');
-      return [code, libelle, b.unite === 'tonne' ? 'tonne' : 'm3', num(b.prix_vente_m3, 'Prix de vente'), num(b.prix_achat_m3, 'Prix d\'achat'), b.carriere_id || null,
+      return [code, libelle, UNITES.includes(b.unite) ? b.unite : 'm3', num(b.prix_vente_m3, 'Prix de vente'), num(b.prix_achat_m3, 'Prix d\'achat'), b.carriere_id || null,
         num(b.taux_tva, 'TVA', { vide: 20 }), b.actif !== false];
     },
     sel: `SELECT m.*, f.nom AS carriere_nom FROM materiaux m LEFT JOIN fournisseurs f ON f.id = m.carriere_id`, ordre: 'm.actif DESC, m.libelle', alias: 'm',
@@ -251,7 +255,7 @@ voyagesRouter.get('/tarifs-voyage', lecture, wrap(async (req, res) => {
 voyagesRouter.post('/tarifs-voyage', need('voyages', 'modifier'), wrap(async (req, res) => {
   const b = req.body || {};
   if (!isUuid(b.client_id) || !isUuid(b.materiau_id)) throw bad('Choisis le client et le matériau.');
-  if (!['voyage', 'm3', 'tonne'].includes(b.mode)) throw bad('Mode de facturation invalide.');
+  if (!MODES.includes(b.mode)) throw bad('Mode de facturation invalide.');
   const prix = num(b.prix, 'Prix'); if (prix == null) throw bad('Indique le prix.');
   const r = (await q(`INSERT INTO tarifs_voyage (client_id, materiau_id, chantier, mode, prix) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
     [b.client_id, b.materiau_id, str(b.chantier, 200), b.mode, money(prix)])).rows[0];
@@ -269,7 +273,7 @@ async function prixPropose(run, { client_id, materiau_id, chantier, mode }) {
       AND (chantier IS NULL OR lower(chantier) = lower($4)) ORDER BY chantier IS NULL, cree_le DESC LIMIT 1`, [client_id, materiau_id, mode || null, chantier || ''])).rows[0];
   if (t) return { prix: Number(t.prix), mode: t.mode, source: 'tarif client' };
   const m = (await run('SELECT prix_vente_m3, unite FROM materiaux WHERE id = $1', [materiau_id])).rows[0];
-  return { prix: m?.prix_vente_m3 == null ? null : Number(m.prix_vente_m3), mode: m?.unite || 'm3', source: 'prix du matériau' };
+  return { prix: m?.prix_vente_m3 == null ? null : Number(m.prix_vente_m3), mode: modeMateriau(m?.unite || 'm3'), source: 'prix du matériau' };
 }
 voyagesRouter.get('/voyages/prix', need('voyages', 'creer'), wrap(async (req, res) => {
   if (!isUuid(req.query.client) || !isUuid(req.query.materiau)) return res.json({ prix: null });
@@ -277,7 +281,7 @@ voyagesRouter.get('/voyages/prix', need('voyages', 'creer'), wrap(async (req, re
 }));
 
 // ---------------------------------------------------------------- Voyages
-const VSEL = `SELECT v.*, cl.nom AS client_nom, cl.code AS client_code, m.libelle AS materiau_libelle, m.code AS materiau_code,
+const VSEL = `SELECT v.*, cl.nom AS client_nom, cl.code AS client_code, m.libelle AS materiau_libelle, m.code AS materiau_code, m.unite AS materiau_unite,
     f.nom AS carriere_nom, ca.code AS camion_code, ca.immatriculation AS camion_immat, ch.nom AS chauffeur_nom, d.numero AS facture_numero, d.statut AS facture_statut,
     round(v.quantite * v.prix_unitaire, 2) AS montant_ht,
     round(v.quantite * v.prix_unitaire - v.cout_materiau - v.prime_chauffeur - v.cout_transport_st, 2) AS marge_ht,
@@ -329,17 +333,18 @@ async function lireVoyage(c, b, ctx, cur = null) {
   const chauffeur = chauffeurId ? (await c.query('SELECT * FROM chauffeurs WHERE id = $1', [chauffeurId])).rows[0] : null;
   const carriereId = isUuid(b.carriere_id) ? b.carriere_id : mat.carriere_id;
   const chantier = str(b.chantier, 200);
-  const mode = ['voyage', 'm3', 'tonne'].includes(b.mode) ? b.mode : null;
+  const mode = MODES.includes(b.mode) ? b.mode : null;
+  if (mode === 'unite' && ['m3', 'tonne'].includes(mat.unite)) throw bad(`Ce matériau se compte ${mat.unite === 'm3' ? 'au m³' : 'à la tonne'} : choisissez ce mode.`);
   const propose = await prixPropose((s, p) => c.query(s, p), { client_id: client.id, materiau_id: mat.id, chantier, mode });
   const modeF = mode || propose.mode;
   const volume = num(b.volume_m3, 'Volume'), poids = num(b.poids_t, 'Poids');
   let quantite = num(b.quantite, 'Quantité');
-  if (quantite == null) quantite = modeF === 'voyage' ? 1 : modeF === 'm3' ? (volume ?? (camion?.capacite_m3 ? Number(camion.capacite_m3) : null)) : poids;
-  if (!(quantite > 0)) throw bad(modeF === 'tonne' ? 'Indique le poids livré (bon de pesée).' : modeF === 'm3' ? 'Indique le volume livré (m³).' : 'Quantité invalide.');
+  if (quantite == null) quantite = modeF === 'voyage' ? 1 : modeF === 'm3' ? (volume ?? (camion?.capacite_m3 ? Number(camion.capacite_m3) : null)) : modeF === 'tonne' ? poids : null;
+  if (!(quantite > 0)) throw bad(modeF === 'tonne' ? 'Indique le poids livré (bon de pesée).' : modeF === 'm3' ? 'Indique le volume livré (m³).' : modeF === 'unite' ? 'Indique la quantité livrée.' : 'Quantité invalide.');
   const prix = num(b.prix_unitaire, 'Prix', { vide: propose.mode === modeF ? propose.prix : null });
-  if (prix == null) throw bad(`Aucun prix ${modeF === 'voyage' ? 'au voyage' : modeF === 'm3' ? 'au m³' : 'à la tonne'} pour ce client : indique le prix.`);
-  // coûts : quantité achetée à la carrière (m³ ou tonnes réels, sinon capacité du camion)
-  const qteAchat = mat.unite === 'tonne' ? (poids ?? (modeF === 'tonne' ? quantite : camion?.capacite_t ? Number(camion.capacite_t) : 0))
+  if (prix == null) throw bad(`Aucun prix ${modeF === 'voyage' ? 'au voyage' : modeF === 'm3' ? 'au m³' : modeF === 'tonne' ? 'à la tonne' : 'à l\'unité'} pour ce client : indique le prix.`);
+  // coûts : quantité achetée à la carrière (m³ ou tonnes réels, sinon capacité du camion ; autre unité : la quantité livrée)
+  const qteAchat = !['m3', 'tonne'].includes(mat.unite) ? (modeF === 'unite' ? quantite : 0) : mat.unite === 'tonne' ? (poids ?? (modeF === 'tonne' ? quantite : camion?.capacite_t ? Number(camion.capacite_t) : 0))
     : (volume ?? (modeF === 'm3' ? quantite : camion?.capacite_m3 ? Number(camion.capacite_m3) : 0));
   const volumeF = volume ?? (mat.unite === 'm3' && qteAchat > 0 ? round2(qteAchat) : null);
   const poidsF = poids ?? (mat.unite === 'tonne' && qteAchat > 0 ? round2(qteAchat) : null);
@@ -402,7 +407,7 @@ voyagesRouter.post('/voyages/:id/annuler', need('voyages', 'modifier'), wrap(asy
   if (!cur) throw notFound();
   if (cur.document_id) throw bad('Ce voyage est sur une facture : retire-le d\'abord de la facture.');
   await q(`UPDATE voyages SET statut = 'annule', notes = concat_ws(E'\\n', notes, $2::text) WHERE id = $1`, [req.params.id, str(req.body?.motif, 300) && 'Annulé : ' + str(req.body.motif, 300)]);
-  await journaliser(req.ctx, { action: 'annulation', entite: 'voyage', entiteId: req.params.id, libelle: `Bon de livraison ${cur.numero} annulé` });
+  await journaliser(req.ctx, { action: 'annulation', entite: 'voyage', entiteId: req.params.id, libelle: `BL ${cur.numero} annulé` });
   res.json({ ok: true });
 }));
 
@@ -425,7 +430,7 @@ voyagesRouter.post('/voyages/facturer', need('voyages', 'valider'), wrap(async (
   if (!isDate(b.du) || !isDate(b.au) || b.au < b.du) throw bad('Période invalide.');
   if (!can(req.ctx, 'ventes', 'creer')) throw bad('Il faut aussi le droit « Ventes : créer » pour préparer la facture.');
   const docId = await tx(async (c) => {
-    const vs = (await c.query(`SELECT v.*, m.libelle AS materiau_libelle FROM voyages v JOIN materiaux m ON m.id = v.materiau_id
+    const vs = (await c.query(`SELECT v.*, m.libelle AS materiau_libelle, m.unite AS materiau_unite FROM voyages v JOIN materiaux m ON m.id = v.materiau_id
       WHERE v.client_id = $1 AND v.date BETWEEN $2 AND $3 AND v.statut = 'livre' AND v.document_id IS NULL ORDER BY v.date, v.cree_le FOR UPDATE OF v`, [b.client_id, b.du, b.au])).rows;
     if (!vs.length) throw bad('Aucun voyage livré à facturer pour ce client sur la période.');
     const groupes = new Map();
@@ -436,8 +441,10 @@ voyagesRouter.post('/voyages/facturer', need('voyages', 'valider'), wrap(async (
     }
     const fmtD = (d) => d.split('-').reverse().join('/');
     const UNITE = { voyage: 'voyage(s)', m3: 'm³', tonne: 't' };
+    const UNITE_MAT = { kg: 'kg', sac: 'sac(s)', big_bag: 'big bag(s)', unite: 'unité(s)', litre: 'litre(s)', m2: 'm²', ml: 'ml' };
+    const uniteG = (v) => (v.mode === 'unite' ? UNITE_MAT[v.materiau_unite] || 'unité(s)' : UNITE[v.mode]);
     const lignes = [...groupes.values()].map((g, i) => ({
-      ordre: i, article_id: null, designation: `${g.v.materiau_libelle}${g.v.chantier ? ' — chantier ' + g.v.chantier : ''} — ${g.nb} voyage(s)${g.v.mode !== 'voyage' ? `, ${g.quantite} ${UNITE[g.v.mode]}` : ''} du ${fmtD(b.du)} au ${fmtD(b.au)}`,
+      ordre: i, article_id: null, designation: `${g.v.materiau_libelle}${g.v.chantier ? ' — chantier ' + g.v.chantier : ''} — ${g.nb} voyage(s)${g.v.mode !== 'voyage' ? `, ${g.quantite} ${uniteG(g.v)}` : ''} du ${fmtD(b.du)} au ${fmtD(b.au)}`,
       quantite: g.quantite, prix_unitaire_ht: Number(g.v.prix_unitaire), remise_pct: 0, taux_tva: Number(g.v.taux_tva),
       total_ht: round2(g.quantite * Number(g.v.prix_unitaire)), cout_unitaire: null }));
     const t = totaux(lignes, 0);
@@ -467,6 +474,74 @@ voyagesRouter.get('/voyages-recap/pdf', need('voyages', 'voir'), wrap(async (req
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="releve-voyages.pdf"`);
   res.send(buf);
+}));
+
+// ---------------------------------------------------------------- Situation d'un camion sur une période
+// Voyages de tout-venant, locations (le camion est aussi au parc d'engins), recettes et charges (caisse, fonds de route, gasoil, atelier), résultat.
+voyagesRouter.get('/camions/:id/situation', lecture, wrap(async (req, res) => {
+  if (!isUuid(req.params.id)) throw notFound();
+  const du = isDate(req.query.du) ? req.query.du : null, au = isDate(req.query.au) ? req.query.au : null;
+  const cam = (await q(`SELECT c.*, ch.nom AS chauffeur_nom, e.id AS engin_id, e.code AS engin_code, e.designation AS engin_designation, e.hors_service
+    FROM camions c LEFT JOIN chauffeurs ch ON ch.id = c.chauffeur_id LEFT JOIN engins e ON e.camion_id = c.id WHERE c.id = $1`, [req.params.id])).rows[0];
+  if (!cam) throw notFound();
+  const P = [cam.id, du, au, cam.engin_id];
+  const DANS = (col) => `($2::date IS NULL OR ${col} >= $2) AND ($3::date IS NULL OR ${col} <= $3)`;
+  const couts = voitCouts(req.ctx);
+  const voyages = can(req.ctx, 'voyages', 'voir')
+    ? (await q(`${VSEL} WHERE v.camion_id = $1 AND ${DANS('v.date')} ORDER BY v.date DESC, v.heure DESC NULLS LAST, v.cree_le DESC LIMIT 500`, P.slice(0, 3))).rows.map((v) => masquer(req.ctx, v)) : null;
+  const rv = (await q(`SELECT count(*)::int AS nb, count(DISTINCT v.date)::int AS jours, COALESCE(sum(v.quantite * v.prix_unitaire), 0) AS ca_ht,
+      COALESCE(sum(v.volume_m3), 0) AS m3, COALESCE(sum(v.poids_t), 0) AS tonnes,
+      COALESCE(sum(v.cout_materiau), 0) AS cout_materiau, COALESCE(sum(v.prime_chauffeur), 0) AS primes, COALESCE(sum(v.cout_transport_st), 0) AS sous_traitance,
+      count(*) FILTER (WHERE v.statut = 'livre' AND v.document_id IS NULL)::int AS a_facturer
+    FROM voyages v WHERE v.camion_id = $1 AND v.statut <> 'annule' AND ${DANS('v.date')}`, P.slice(0, 3))).rows[0];
+  const parClient = (await q(`SELECT cl.id, cl.nom, count(*)::int AS nb, COALESCE(sum(v.quantite * v.prix_unitaire), 0)::float AS ca_ht
+    FROM voyages v JOIN clients cl ON cl.id = v.client_id WHERE v.camion_id = $1 AND v.statut <> 'annule' AND ${DANS('v.date')} GROUP BY cl.id, cl.nom ORDER BY 4 DESC LIMIT 20`, P.slice(0, 3))).rows;
+  // Locations : contrats de l'engin relié qui touchent la période, et chiffre d'affaires facturé sur la période
+  let locations = [], caLocation = 0, joursLoues = 0;
+  if (cam.engin_id) {
+    locations = (await q(`SELECT c.id, c.numero, c.statut, c.date_sortie, c.date_retour, c.date_retour_prevue, c.chantier, cl.nom AS client_nom,
+        GREATEST(0, LEAST(COALESCE(c.date_retour, current_date), COALESCE($3::date, current_date)) - GREATEST(c.date_sortie, COALESCE($2::date, c.date_sortie)) + 1)::int AS jours
+      FROM contrats_location c JOIN clients cl ON cl.id = c.client_id
+      WHERE c.engin_id = $4 AND c.statut IN ('en_cours', 'clos') AND ($3::date IS NULL OR c.date_sortie <= $3) AND ($2::date IS NULL OR COALESCE(c.date_retour, current_date) >= $2)
+      ORDER BY c.date_sortie DESC`, P)).rows;
+    joursLoues = locations.reduce((t, c) => t + c.jours, 0);
+    caLocation = Number((await q(`SELECT COALESCE(sum(CASE d.type WHEN 'facture' THEN d.total_ht ELSE -d.total_ht END), 0) AS ca FROM documents_vente d
+      WHERE d.statut = 'valide' AND d.activite = 'location' AND ${DANS('d.date')}
+        AND (d.id IN (SELECT cf.document_id FROM contrat_factures cf JOIN contrats_location c ON c.id = cf.contrat_id WHERE c.engin_id = $4)
+          OR d.document_origine_id IN (SELECT cf.document_id FROM contrat_factures cf JOIN contrats_location c ON c.id = cf.contrat_id WHERE c.engin_id = $4))`, P)).rows[0].ca);
+  }
+  const VEH = `(camion_id = $1 OR ($4::uuid IS NOT NULL AND engin_id = $4))`;
+  let charges = null;
+  if (couts) {
+    const caisse = (await q(`SELECT e.sens, COALESCE(cc.libelle, 'Sans catégorie') AS categorie, sum(e.montant)::float AS montant, count(*)::int AS nb
+      FROM caisse_ecritures e LEFT JOIN caisse_categories cc ON cc.id = e.categorie_id
+      WHERE (e.camion_id = $1 OR ($4::uuid IS NOT NULL AND e.engin_id = $4)) AND e.fonds_chauffeur_id IS NULL AND ${DANS('e.date_ecriture')} GROUP BY 1, 2 ORDER BY 3 DESC`, P)).rows;
+    const fonds = (await q(`SELECT COALESCE(cc.libelle, 'Dépenses du chauffeur') AS categorie, sum(d.montant)::float AS montant, count(*)::int AS nb
+      FROM fonds_chauffeur_depenses d LEFT JOIN caisse_categories cc ON cc.id = d.categorie_id
+      WHERE (d.camion_id = $1 OR ($4::uuid IS NOT NULL AND d.engin_id = $4)) AND d.paie_mois IS NULL AND ${DANS('d.date_depense')} GROUP BY 1 ORDER BY 2 DESC`, P)).rows;
+    const g = (await q(`SELECT COALESCE(sum(litres), 0)::float AS litres, COALESCE(sum(montant), 0)::float AS montant, count(*)::int AS nb FROM pleins_gasoil WHERE ${VEH} AND ${DANS('date')}`, P)).rows[0];
+    const atelier = cam.engin_id ? Number((await q(`SELECT COALESCE(sum(l.quantite * COALESCE(l.cout_unitaire, 0)), 0) AS c FROM lignes_reparation l JOIN ordres_reparation o ON o.id = l.ordre_id
+      WHERE o.engin_id = $4 AND o.pour = 'parc' AND o.statut <> 'annule' AND ${DANS('o.date_entree')}`, P)).rows[0].c) : 0;
+    const lignes = [
+      ...(Number(rv.cout_materiau) ? [{ poste: 'Achat du matériau (voyages)', montant: round2(rv.cout_materiau) }] : []),
+      ...(Number(rv.primes) ? [{ poste: 'Primes chauffeur (voyages)', montant: round2(rv.primes) }] : []),
+      ...(Number(rv.sous_traitance) ? [{ poste: 'Sous-traitance du transport', montant: round2(rv.sous_traitance) }] : []),
+      ...(g.montant ? [{ poste: `Gasoil (${String(round2(g.litres)).replace('.', ',')} l, ${g.nb} plein${g.nb > 1 ? 's' : ''})`, montant: round2(g.montant) }] : []),
+      ...caisse.filter((x) => x.sens === 'depense').map((x) => ({ poste: `${x.categorie} — caisse`, montant: round2(x.montant), nb: x.nb })),
+      ...fonds.map((x) => ({ poste: `${x.categorie} — payé par le chauffeur`, montant: round2(x.montant), nb: x.nb })),
+      ...(atelier ? [{ poste: 'Atelier (réparations)', montant: round2(atelier) }] : []),
+    ];
+    const recettesCaisse = caisse.filter((x) => x.sens === 'recette').map((x) => ({ poste: `${x.categorie} — caisse`, montant: round2(x.montant), nb: x.nb }));
+    charges = { lignes, recettes_caisse: recettesCaisse, total: round2(lignes.reduce((t, x) => t + x.montant, 0)), litres: g.litres };
+  }
+  const recettes = round2(Number(rv.ca_ht) + caLocation + (charges ? charges.recettes_caisse.reduce((t, x) => t + x.montant, 0) : 0));
+  res.json({
+    camion: cam, du, au, voyages, locations, par_client: parClient,
+    resume: { voyages: rv.nb, jours_voyage: rv.jours, ca_voyages: round2(rv.ca_ht), m3: round2(rv.m3), tonnes: round2(rv.tonnes), a_facturer: rv.a_facturer,
+      locations: locations.length, jours_loues: joursLoues, ca_location: round2(caLocation), recettes,
+      ...(charges ? { charges: charges.total, resultat: round2(recettes - charges.total) } : {}) },
+    charges,
+  });
 }));
 
 // ---------------------------------------------------------------- Carrières : quantités et montants dus sur une période

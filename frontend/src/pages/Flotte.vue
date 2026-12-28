@@ -8,7 +8,7 @@ import Icone from '../components/Icone.vue';
 import { api, qs } from '../api.js';
 import { can, notify, confirmDialog } from '../store.js';
 import { useQueryParam } from '../composables.js';
-import { fmt, qte, fdate, today, MODES_VOYAGE, redimensionner } from '../utils.js';
+import { fmt, qte, fdate, today, MODES_VOYAGE, UNITES_MATERIAU, redimensionner } from '../utils.js';
 
 const onglet = useQueryParam('onglet');
 const importGps = ref(false);
@@ -132,7 +132,7 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
 
     <div v-if="vue === 'materiaux'" class="card"><div class="tablewrap"><table>
       <thead><tr><th>Code</th><th>Matériau</th><th>Unité</th><th class="num">Prix de vente HT</th><th v-if="couts" class="num">Prix d'achat</th><th>Carrière</th><th></th></tr></thead>
-      <tbody><tr v-for="m in materiaux" :key="m.id" :style="m.actif ? '' : 'opacity:.5'"><td class="mono"><b>{{ m.code }}</b></td><td>{{ m.libelle }}</td><td>{{ m.unite === 'tonne' ? 'tonne' : 'm³' }}</td>
+      <tbody><tr v-for="m in materiaux" :key="m.id" :style="m.actif ? '' : 'opacity:.5'"><td class="mono"><b>{{ m.code }}</b></td><td>{{ m.libelle }}</td><td>{{ UNITES_MATERIAU[m.unite] || m.unite }}</td>
         <td class="num mono">{{ m.prix_vente_m3 != null ? fmt(m.prix_vente_m3) : '—' }}</td><td v-if="couts" class="num mono">{{ m.prix_achat_m3 != null ? fmt(m.prix_achat_m3) : '—' }}</td><td>{{ m.carriere_nom || '—' }}</td>
         <td><button v-if="can('flotte', 'modifier')" class="link-btn" @click="modifier('materiaux', m)">modifier</button></td></tr>
         <tr v-if="!materiaux.length"><td colspan="7" class="empty-state">Ajoute les matériaux livrés (tout-venant 0/31,5, sable, gravette…) avec leurs prix.</td></tr></tbody></table></div></div>
@@ -149,7 +149,8 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
         <td class="num">{{ c.compteur_km != null ? qte(c.compteur_km) + ' km' : '—' }}</td>
         <td class="num">{{ c.capacite_m3 ? qte(c.capacite_m3) + ' m³' : '' }}{{ c.capacite_t ? ' · ' + qte(c.capacite_t) + ' t' : '' }}</td><td>{{ c.chauffeur_nom || '—' }}<div v-if="c.telephone" class="sub-note">📞 <a :href="'tel:' + c.telephone.replace(/[^+0-9]/g, '')">{{ c.telephone }}</a></div></td>
         <td>{{ c.sous_traitant ? 'Sous-traitant : ' + c.sous_traitant : 'Société' }}<span v-if="c.sous_traitant && couts && c.cout_voyage_st" class="sub-note"> · {{ fmt(c.cout_voyage_st) }} / voyage</span></td>
-        <td><button v-if="can('flotte', 'modifier')" class="link-btn" @click="modifier('camions', c)">modifier</button></td></tr>
+        <td style="white-space:nowrap"><router-link class="btn ghost small" :to="'/camions/' + c.id">Situation</router-link>
+          <button v-if="can('flotte', 'modifier')" class="link-btn" style="margin-left:8px" @click="modifier('camions', c)">modifier</button></td></tr>
         <tr v-if="!camions.length"><td colspan="9" class="empty-state">Aucun camion. Importez-les depuis Allo GPS ou ajoutez-les un par un.</td></tr></tbody></table></div></div>
 
     <div v-if="vue === 'chauffeurs'" class="card"><div class="tablewrap"><table>
@@ -221,8 +222,8 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
       <template v-if="ed.table === 'materiaux'">
         <div class="field-row"><label>Code</label><input v-model="ed.code" required maxlength="30" placeholder="TV-0315"></div>
         <div class="field-row"><label>Libellé</label><input v-model="ed.libelle" required maxlength="200" placeholder="Tout-venant 0/31,5"></div>
-        <div class="field-row"><label>Unité de prix</label><select v-model="ed.unite"><option value="m3">m³</option><option value="tonne">tonne</option></select></div>
-        <div class="field-row"><label>Prix de vente HT</label><input v-model="ed.prix_vente_m3" type="number" min="0" step="0.01" style="width:130px"><span class="sub-note" style="margin-left:6px">par {{ ed.unite === 'tonne' ? 'tonne' : 'm³' }}</span></div>
+        <div class="field-row"><label>Unité</label><select v-model="ed.unite"><option v-for="(l, k) in UNITES_MATERIAU" :key="k" :value="k">{{ l }}</option></select></div>
+        <div class="field-row"><label>Prix de vente HT</label><input v-model="ed.prix_vente_m3" type="number" min="0" step="0.01" style="width:130px"><span class="sub-note" style="margin-left:6px">par {{ (UNITES_MATERIAU[ed.unite] || 'm³').toLowerCase() }}</span></div>
         <div v-if="couts" class="field-row"><label>Prix d'achat HT</label><input v-model="ed.prix_achat_m3" type="number" min="0" step="0.01" style="width:130px"><span class="sub-note" style="margin-left:6px">à la carrière</span></div>
         <div v-if="carrieres.length" class="field-row"><label>Carrière</label><select v-model="ed.carriere_id"><option value="">—</option><option v-for="c in carrieres" :key="c.id" :value="c.id">{{ c.nom }}</option></select></div>
         <div class="field-row"><label>TVA %</label><input v-model="ed.taux_tva" type="number" min="0" max="100" style="width:80px"></div>

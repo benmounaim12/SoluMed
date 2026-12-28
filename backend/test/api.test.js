@@ -478,3 +478,31 @@ test('paie des chauffeurs : reliquat des fonds de route retenu sur la paie, puis
   assert.equal((await g.post('/api/caisse', { date_ecriture: auj, sens: 'depense', montant: 2600, libelle: 'Salaire Saïd', chauffeur_id: ch.id, paie_mois: mois })).status, 201);
   assert.equal((await g.get('/api/chauffeurs/paie?mois=' + mois)).body.chauffeurs.find((x) => x.id === ch.id).reste, 0);
 });
+
+test('matériaux à d\'autres unités (sac) et situation d\'un camion (voyages, charges, résultat)', async () => {
+  const g = await login('gerant@exemple.ma');
+  const auj = new Date().toISOString().slice(0, 10);
+  const m = await g.post('/api/materiaux', { code: 'CIM-35', libelle: 'Ciment CPJ 35', unite: 'sac', prix_vente_m3: 80, prix_achat_m3: 65 });
+  assert.equal(m.status, 201, JSON.stringify(m.body));
+  assert.equal((await g.post('/api/materiaux', { code: 'X-1', libelle: 'X', unite: 'brouette' })).body.unite ?? 'm3', 'm3', 'unité inconnue : m³');
+  const cl = (await g.get('/api/clients')).body.find((c) => c.type !== 'comptoir');
+  const ch = (await g.post('/api/chauffeurs', { nom: 'Driss Situation', prime_voyage: 50 })).body;
+  const k = (await g.post('/api/camions', { code: 'CAM-S1', immatriculation: '55555-A-1', chauffeur_id: ch.id, capacite_m3: 20 })).body;
+  // Prix proposé à l'unité du matériau ; quantité obligatoire
+  const pr = (await g.get(`/api/voyages/prix?client=${cl.id}&materiau=${m.body.id}`)).body;
+  assert.equal(pr.mode, 'unite'); assert.equal(pr.prix, 80);
+  assert.equal((await g.post('/api/voyages', { client_id: cl.id, materiau_id: m.body.id, camion_id: k.id, date: auj })).status, 400);
+  const v = await g.post('/api/voyages', { client_id: cl.id, materiau_id: m.body.id, camion_id: k.id, date: auj, quantite: 100 });
+  assert.equal(v.status, 201, JSON.stringify(v.body));
+  const vv = (await g.get('/api/voyages?camion=' + k.id)).body.voyages[0];
+  assert.equal(vv.mode, 'unite'); assert.equal(Number(vv.montant_ht), 8000); assert.equal(Number(vv.cout_materiau), 6500); assert.equal(vv.materiau_unite, 'sac');
+  assert.equal((await g.get(`/api/voyages/${v.body.id}/pdf`)).status, 200);
+  // Charges : gasoil et caisse sur le camion
+  await g.post('/api/gasoil', { camion_id: k.id, date: auj, litres: 100, montant: 1200 });
+  await g.post('/api/caisse', { date_ecriture: auj, sens: 'depense', montant: 300, libelle: 'Pneu', camion_id: k.id });
+  const s = (await g.get(`/api/camions/${k.id}/situation?du=${auj}&au=${auj}`)).body;
+  assert.equal(s.resume.voyages, 1); assert.equal(s.resume.ca_voyages, 8000);
+  assert.equal(s.resume.charges, 6500 + 50 + 1200 + 300);
+  assert.equal(s.resume.resultat, 8000 - 8050);
+  assert.equal(s.voyages.length, 1); assert.equal(s.par_client[0].nb, 1);
+});

@@ -4,6 +4,7 @@ import Articles from './pages/Articles.vue';
 import Accueil from './pages/Accueil.vue';
 import Clients from './pages/Clients.vue';
 import ClientFiche from './pages/ClientFiche.vue';
+import CamionSituation from './pages/CamionSituation.vue';
 import Fournisseurs from './pages/Fournisseurs.vue';
 import Stock from './pages/Stock.vue';
 import Parametres from './pages/Parametres.vue';
@@ -37,6 +38,7 @@ export const ROUTES = [
   { path: '/stock', name: 'stock', component: Stock, allowed: () => can('stock', 'voir') },
   { path: '/clients', name: 'clients', component: Clients, allowed: () => can('clients', 'voir') },
   { path: '/clients/:id', name: 'fiche_client', component: ClientFiche, allowed: () => can('clients', 'voir') },
+  { path: '/camions/:id', name: 'situation_camion', component: CamionSituation, allowed: () => can('flotte', 'voir') || can('voyages', 'voir') },
   { path: '/fournisseurs', name: 'fournisseurs', component: Fournisseurs, allowed: () => can('fournisseurs', 'voir') },
   { path: '/ventes', name: 'ventes', component: Ventes, allowed: () => canAny([['ventes', 'voir'], ['comptoir', 'voir']]) },
   { path: '/ventes/:id', name: 'document_vente', component: DocumentVente, allowed: () => canAny([['ventes', 'voir'], ['comptoir', 'voir']]) },

@@ -6,7 +6,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { api, qs } from '../api.js';
 import Modal from '../components/Modal.vue';
 import { can, notify } from '../store.js';
-import { fmt, qte, fdate, today, UNITE_VOYAGE, STATUTS_VOYAGE, pillVoyage, TYPES_VENTE, STATUTS, STATUT_REGLEMENT, STATUTS_CONTRAT, pillContrat } from '../utils.js';
+import { fmt, qte, fdate, today, UNITE_VOYAGE, uniteVoyage, STATUTS_VOYAGE, pillVoyage, TYPES_VENTE, STATUTS, STATUT_REGLEMENT, STATUTS_CONTRAT, pillContrat } from '../utils.js';
 
 const route = useRoute(), router = useRouter();
 const TYPES = { professionnel: 'Professionnel', particulier: 'Particulier', comptoir: 'Comptoir' };
@@ -65,7 +65,7 @@ const ONGLETS = computed(() => [
 ].filter(Boolean));
 // Cliquer un voyage ouvre l'opération (détail du voyage) ; le bon PDF reste accessible depuis ce détail
 const voyage = ref(null);
-const MODES_FACT = { voyage: 'Au voyage', m3: 'Au m³', tonne: 'À la tonne' };
+const MODES_FACT = { voyage: 'Au voyage', m3: 'Au m³', tonne: 'À la tonne', unite: 'À l\'unité' };
 const bon = (x, prix = false) => window.open(`/api/voyages/${x.id}/pdf${prix ? '?prix=1' : ''}`, '_blank');
 const modifiable = (x) => !x.document_id && x.statut !== 'annule' && can('voyages', 'modifier');
 const couts = computed(() => can('prix_achat', 'voir'));
@@ -115,13 +115,13 @@ const telLien = (t) => 'tel:' + String(t || '').replace(/[^\d+]/g, '');
           <button v-if="du && au && periode !== 'a_facturer' && lignesVoyages.length" type="button" class="btn ghost small" style="margin-left:auto" @click="releveVoyages">📄 Relevé des voyages (PDF)</button>
           <router-link class="link-btn" :style="du && au && periode !== 'a_facturer' && lignesVoyages.length ? '' : 'margin-left:auto'" :to="{ path: '/voyages', query: { client: client.id } }">ouvrir dans Voyages →</router-link></div>
         <div class="card"><div class="tablewrap"><table>
-          <thead><tr><th>Bon</th><th>Date</th><th>Chantier</th><th>Matériau</th><th>Camion / chauffeur</th><th class="num">Quantité</th><th class="num">Total HT</th><th>Statut</th></tr></thead>
+          <thead><tr><th>BL</th><th>Date</th><th>Chantier</th><th>Matériau</th><th>Camion / chauffeur</th><th class="num">Quantité</th><th class="num">Total HT</th><th>Statut</th></tr></thead>
           <tbody>
             <tr v-for="x in lignesVoyages" :key="x.id" class="row-click" title="Voir le voyage" :style="x.statut === 'annule' ? 'opacity:.5' : ''" @click="voyage = x">
               <td class="mono"><b>{{ x.numero }}</b><div v-if="x.bon_carriere" class="sub-note">carrière n° {{ x.bon_carriere }}</div></td>
               <td>{{ fdate(x.date) }}</td><td>{{ x.chantier || '—' }}</td><td>{{ x.materiau_libelle }}</td>
               <td><span class="mono">{{ x.camion_immat || '—' }}</span><div class="sub-note">{{ x.chauffeur_nom || '' }}</div></td>
-              <td class="num mono">{{ qte(x.quantite) }} {{ UNITE_VOYAGE[x.mode] }}</td>
+              <td class="num mono">{{ qte(x.quantite) }} {{ uniteVoyage(x) }}</td>
               <td class="num mono"><b>{{ fmt(x.montant_ht) }}</b></td>
               <td><span class="pill" :class="pillVoyage[x.statut]">{{ STATUTS_VOYAGE[x.statut] }}</span>
                 <div v-if="x.document_id" class="sub-note"><router-link :to="'/ventes/' + x.document_id" class="mono" @click.stop>{{ x.facture_numero || 'facture brouillon' }}</router-link></div>
@@ -171,7 +171,7 @@ const telLien = (t) => 'tel:' + String(t || '').replace(/[^\d+]/g, '');
           <div class="field-row"><label>Matériau</label><div>{{ voyage.materiau_libelle }}</div></div>
           <div class="field-row"><label>Carrière</label><div>{{ voyage.carriere_nom || '—' }}<template v-if="voyage.bon_carriere"> · bon n° <span class="mono">{{ voyage.bon_carriere }}</span></template></div></div>
           <div class="field-row"><label>Camion / chauffeur</label><div><span class="mono">{{ voyage.camion_immat || '—' }}</span><template v-if="voyage.chauffeur_nom"> · {{ voyage.chauffeur_nom }}</template></div></div>
-          <div class="field-row"><label>Quantité</label><div class="mono">{{ qte(voyage.quantite) }} {{ UNITE_VOYAGE[voyage.mode] }}
+          <div class="field-row"><label>Quantité</label><div class="mono">{{ qte(voyage.quantite) }} {{ uniteVoyage(voyage) }}
             <span v-if="voyage.volume_m3 || voyage.poids_t" class="sub-note"> · chargé {{ voyage.volume_m3 ? qte(voyage.volume_m3) + ' m³' : '' }}{{ voyage.volume_m3 && voyage.poids_t ? ', ' : '' }}{{ voyage.poids_t ? qte(voyage.poids_t) + ' t' : '' }}</span></div></div>
           <div class="field-row"><label>Prix</label><div class="mono">{{ fmt(voyage.prix_unitaire) }} HT <span class="sub-note">· {{ MODES_FACT[voyage.mode] }}</span></div></div>
           <div class="field-row"><label>Total HT</label><div class="mono"><b>{{ fmt(voyage.montant_ht) }}</b></div></div>
@@ -182,7 +182,7 @@ const telLien = (t) => 'tel:' + String(t || '').replace(/[^\d+]/g, '');
         <div v-if="voyage.notes" class="field-row"><label>Notes</label><div>{{ voyage.notes }}</div></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
           <router-link v-if="modifiable(voyage)" class="btn amber small" :to="{ path: '/voyages', query: { voyage: voyage.id } }">Modifier le voyage</router-link>
-          <button type="button" class="btn ghost small" @click="bon(voyage)">Bon de livraison (PDF)</button></div>
+          <button type="button" class="btn ghost small" @click="bon(voyage)">BL (PDF)</button></div>
       </Modal>
     </template>
   </div>
