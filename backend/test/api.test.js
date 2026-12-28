@@ -410,3 +410,50 @@ test('chauffeurs et camions : un chauffeur = un camion, téléphone pro au camio
   const reg = (await g.get('/api/caisse')).body.ecritures.find((e) => e.id === av.body.id);
   assert.equal(reg.categorie, 'Salaires et avances chauffeurs'); assert.equal(reg.chauffeur_nom, 'Driss');
 });
+
+test('caisse : fournisseur et matériau sur une dépense ; fonds de route d\'un chauffeur (remise, dépenses justifiées, reliquat)', async () => {
+  const g = await login('gerant@exemple.ma');
+  const auj = new Date().toISOString().slice(0, 10);
+  const L = (await g.get('/api/caisse/listes')).body;
+  let f = L.fournisseurs[0];
+  if (!f) f = (await g.post('/api/fournisseurs', { nom: 'Carrière Test' })).body;
+  let m = L.materiaux[0];
+  if (!m) m = (await g.post('/api/materiaux', { code: 'TV-T', libelle: 'Tout-venant test', unite: 'm3', prix_achat_m3: 40 })).body;
+  // Dépense de caisse : fournisseur choisi dans la liste, matériau et quantité
+  const d = await g.post('/api/caisse', { date_ecriture: auj, sens: 'depense', montant: 800, libelle: 'Achat carrière', fournisseur_id: f.id, materiau_id: m.id, quantite: 20 });
+  assert.equal(d.status, 201, JSON.stringify(d.body));
+  const ligne = (await g.get('/api/caisse?fournisseur=' + f.id)).body.ecritures.find((e) => e.id === d.body.id);
+  assert.equal(ligne.fournisseur_nom, f.nom); assert.equal(ligne.tiers, f.nom); assert.equal(Number(ligne.quantite), 20); assert.ok(ligne.materiau_libelle);
+
+  // Fonds de route : 2 000 remis au chauffeur
+  const ch = (await g.post('/api/chauffeurs', { nom: 'Hamid Route', salaire_fixe: 3000 })).body;
+  const k = (await g.post('/api/camions', { code: 'CAM-R1', immatriculation: '44444-A-1', chauffeur_id: ch.id })).body;
+  const avant = (await g.get('/api/caisse')).body.solde_actuel;
+  const rem = await g.post('/api/caisse', { date_ecriture: auj, sens: 'depense', montant: 2000, libelle: 'Fonds de route Hamid', fonds_chauffeur_id: ch.id });
+  assert.equal(rem.status, 201, JSON.stringify(rem.body));
+  assert.equal((await g.get('/api/caisse')).body.solde_actuel, avant - 2000, 'l\'argent sort de la caisse');
+  // Il paie la carrière (1 200) et le gasoil (500) : saisi à son retour, sur son camion par défaut
+  const d1 = await g.post(`/api/caisse/fonds-chauffeurs/${ch.id}/depenses`, { date_depense: auj, montant: 1200, fournisseur_id: f.id, materiau_id: m.id, quantite: 30, reference: 'BC-778' });
+  assert.equal(d1.status, 201, JSON.stringify(d1.body)); assert.equal(d1.body.depasse, 0);
+  const cat = (await g.get('/api/caisse/categories')).body.find((c) => c.libelle === 'Carburant');
+  assert.equal((await g.post(`/api/caisse/fonds-chauffeurs/${ch.id}/depenses`, { date_depense: auj, montant: 500, libelle: 'Gasoil', categorie_id: cat.id })).status, 201);
+  let fc = (await g.get('/api/caisse/fonds-chauffeurs/' + ch.id)).body;
+  assert.equal(fc.remis, 2000); assert.equal(fc.depense, 1700); assert.equal(fc.en_main, 300);
+  assert.equal(fc.mouvements.length, 3); assert.equal(fc.mouvements.at(-1).en_main, 300);
+  assert.ok(fc.mouvements.find((x) => x.reference === 'BC-778').libelle.includes(m.libelle));
+  assert.equal((await g.get('/api/caisse')).body.solde_actuel, avant - 2000, 'ses dépenses ne sortent pas une 2e fois de la caisse');
+  // Les dépenses comptent dans le bilan du camion
+  const bil = (await g.get(`/api/caisse/par-vehicule?du=${auj}&au=${auj}`)).body.find((x) => x.id === 'c:' + k.id);
+  assert.equal(bil.depenses, 1700);
+  // Reliquat : il ne peut pas rendre plus que ce qu'il a ; il rend 300
+  assert.equal((await g.post('/api/caisse', { date_ecriture: auj, sens: 'recette', montant: 301, libelle: 'Reliquat', fonds_chauffeur_id: ch.id })).status, 400);
+  const ret = await g.post('/api/caisse', { date_ecriture: auj, sens: 'recette', montant: 300, libelle: 'Reliquat Hamid', fonds_chauffeur_id: ch.id });
+  assert.equal(ret.status, 201);
+  fc = (await g.get('/api/caisse/fonds-chauffeurs')).body.find((x) => x.id === ch.id);
+  assert.equal(fc.en_main, 0); assert.equal(fc.rendu, 300);
+  assert.equal((await g.get('/api/caisse')).body.ecritures.find((e) => e.id === ret.body.id).categorie, 'Reliquat rendu par un chauffeur');
+  // La remise ne se supprime plus : ses fonds ont été dépensés
+  assert.equal((await g.del('/api/caisse/' + rem.body.id)).status, 400);
+  // Paie et fonds de route en même temps : refusé
+  assert.equal((await g.post('/api/caisse', { date_ecriture: auj, sens: 'depense', montant: 10, libelle: 'X', chauffeur_id: ch.id, paie_mois: auj.slice(0, 7), fonds_chauffeur_id: ch.id })).status, 400);
+});
