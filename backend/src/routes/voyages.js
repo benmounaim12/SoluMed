@@ -351,26 +351,69 @@ async function lireVoyage(c, b, ctx, cur = null) {
     : (volume ?? (modeF === 'm3' ? quantite : camion?.capacite_m3 ? Number(camion.capacite_m3) : 0));
   const volumeF = volume ?? (mat.unite === 'm3' && qteAchat > 0 ? round2(qteAchat) : null);
   const poidsF = poids ?? (mat.unite === 'tonne' && qteAchat > 0 ? round2(qteAchat) : null);
-  // Coût du matériau recalculé à chaque enregistrement (quantité achetée × prix d'achat) ; un coût forcé n'est pris que s'il est demandé expressément
-  const coutMat = voitCouts(ctx) && b.cout_materiau_force === true && b.cout_materiau !== undefined && b.cout_materiau !== '' ? money(b.cout_materiau) : round2(qteAchat * Number(mat.prix_achat_m3 || 0));
+  // Coût de l'achat à la carrière : le montant réellement payé s'il est saisi sur le BL, sinon l'estimation quantité achetée × prix d'achat.
+  // Un compte qui ne voit pas les coûts ne le change pas (le montant saisi auparavant est gardé).
+  const estime = round2(qteAchat * Number(mat.prix_achat_m3 || 0));
+  let coutMat = estime, coutSaisi = false;
+  if (voitCouts(ctx) && b.achat_montant !== undefined) {
+    if (b.achat_montant !== '' && b.achat_montant != null) { coutMat = money(b.achat_montant); coutSaisi = true; if (!(coutMat >= 0)) throw bad('Montant payé à la carrière invalide.'); }
+  } else if (cur?.cout_saisi) { coutMat = Number(cur.cout_materiau); coutSaisi = true; }
+  // Qui a payé la carrière : le chauffeur (fonds de route), la caisse, ou à crédit
+  let payePar = voitCouts(ctx) && b.achat_paye_par !== undefined ? (['chauffeur', 'caisse', 'credit'].includes(b.achat_paye_par) ? b.achat_paye_par : null) : (cur?.achat_paye_par ?? null);
+  if (payePar === 'chauffeur' && !chauffeur && coutMat > 0) throw bad('Choisissez le chauffeur qui a payé la carrière, ou « payé par la caisse ».');
+  if (payePar === 'chauffeur' && camion?.sous_traitant && coutMat > 0) throw bad('Un camion sous-traitant : l\'achat ne se paie pas sur les fonds de route d\'un chauffeur de la société.');
   const statut = ['prevu', 'livre'].includes(b.statut) ? b.statut : (cur?.statut === 'prevu' ? 'prevu' : 'livre');
   return {
     date: isDate(b.date) ? b.date : aujourdhui(), heure: /^\d{1,2}:\d{2}/.test(b.heure || '') ? b.heure : null, statut,
     client_id: client.id, chantier, materiau_id: mat.id, carriere_id: carriereId || null, camion_id: camion?.id || null, chauffeur_id: chauffeur?.id || null,
     mode: modeF, quantite: round2(quantite), volume_m3: volumeF, poids_t: poidsF, prix_unitaire: money(prix), taux_tva: Number(mat.taux_tva),
-    cout_materiau: coutMat, prime_chauffeur: chauffeur && !camion?.sous_traitant ? Number(chauffeur.prime_voyage) : 0,
+    cout_materiau: coutMat, cout_saisi: coutSaisi, achat_paye_par: payePar, prime_chauffeur: chauffeur && !camion?.sous_traitant ? Number(chauffeur.prime_voyage) : 0,
     cout_transport_st: camion?.sous_traitant ? Number(camion.cout_voyage_st || 0) : 0,
     bon_carriere: str(b.bon_carriere, 60), signe_par: str(b.signe_par, 120), notes: str(b.notes, 1000),
+    ...{ _qa: round2(qteAchat) },
   };
+}
+// Quantité achetée (pour le paiement de l'achat) : ôtée avant l'écriture en base
+const sansQa = (v) => { const { _qa, ...r } = v; return [r, _qa]; };
+
+// Paiement de l'achat à la carrière tenu à jour depuis le BL : dépense du chauffeur sur ses fonds de route, ou dépense au registre de caisse
+async function syncAchat(c, id, ctx) {
+  const v = (await c.query(`SELECT v.*, m.libelle AS materiau_libelle, m.unite FROM voyages v JOIN materiaux m ON m.id = v.materiau_id WHERE v.id = $1`, [id])).rows[0];
+  const qa = Number(v.volume_m3 ?? v.poids_t ?? (v.mode === 'unite' ? v.quantite : 0)) || null;
+  const lib = `Achat carrière — BL ${v.numero} · ${v.materiau_libelle}`;
+  const cat = (await c.query(`SELECT id FROM caisse_categories WHERE sens = 'depense' AND lower(libelle) = lower('Achat carrière (tout-venant)')`)).rows[0]?.id || null;
+  const actif = v.statut !== 'annule' && Number(v.cout_materiau) > 0;
+  const veutChauffeur = actif && v.achat_paye_par === 'chauffeur' && v.chauffeur_id, veutCaisse = actif && v.achat_paye_par === 'caisse';
+  // Registre de caisse (une dépense visée ne change plus d'ici)
+  const ec = (await c.query('SELECT * FROM caisse_ecritures WHERE voyage_id = $1', [id])).rows[0];
+  if (ec && ec.valide_le && (!veutCaisse || Number(ec.montant) !== Number(v.cout_materiau) || String(ec.date_ecriture?.toISOString?.().slice(0, 10) ?? ec.date_ecriture) !== String(v.date?.toISOString?.().slice(0, 10) ?? v.date)))
+    throw bad(`L'achat carrière de ce BL est déjà visé au registre de caisse : retirez d'abord le visa pour le modifier.`);
+  if (veutCaisse) {
+    const vals = [v.date, lib, v.cout_materiau, cat, v.carriere_id, v.materiau_id, qa, v.bon_carriere];
+    if (ec) await c.query(`UPDATE caisse_ecritures SET date_ecriture = $2, libelle = $3, montant = $4, categorie_id = $5, fournisseur_id = $6, tiers = (SELECT nom FROM fournisseurs WHERE id = $6),
+        materiau_id = $7, quantite = $8, reference = $9, modifie_par = $10, modifie_le = now() WHERE id = $1`, [ec.id, ...vals, ctx.id]);
+    else await c.query(`INSERT INTO caisse_ecritures (date_ecriture, libelle, sens, montant, mode, categorie_id, fournisseur_id, tiers, materiau_id, quantite, reference, voyage_id, cree_par)
+        VALUES ($1, $2, 'depense', $3, 'especes', $4, $5, (SELECT nom FROM fournisseurs WHERE id = $5), $6, $7, $8, $9, $10)`, [...vals, id, ctx.id]);
+  } else if (ec) await c.query('DELETE FROM caisse_ecritures WHERE id = $1', [ec.id]);
+  // Fonds de route du chauffeur
+  if (veutChauffeur) {
+    await c.query(`INSERT INTO fonds_chauffeur_depenses (chauffeur_id, date_depense, libelle, montant, categorie_id, fournisseur_id, materiau_id, quantite, reference, voyage_id, cree_par)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+      ON CONFLICT (voyage_id) DO UPDATE SET chauffeur_id = EXCLUDED.chauffeur_id, date_depense = EXCLUDED.date_depense, libelle = EXCLUDED.libelle, montant = EXCLUDED.montant,
+        categorie_id = EXCLUDED.categorie_id, fournisseur_id = EXCLUDED.fournisseur_id, materiau_id = EXCLUDED.materiau_id, quantite = EXCLUDED.quantite, reference = EXCLUDED.reference,
+        modifie_par = EXCLUDED.cree_par, modifie_le = now()`,
+      [v.chauffeur_id, v.date, lib, v.cout_materiau, cat, v.carriere_id, v.materiau_id, qa, v.bon_carriere, id, ctx.id]);
+  } else await c.query('DELETE FROM fonds_chauffeur_depenses WHERE voyage_id = $1', [id]);
 }
 
 voyagesRouter.post('/voyages', need('voyages', 'creer'), wrap(async (req, res) => {
   const r = await tx(async (c) => {
-    const v = await lireVoyage(c, req.body || {}, req.ctx);
+    const [v] = sansQa(await lireVoyage(c, req.body || {}, req.ctx));
     v.numero = (await c.query(`SELECT prochain_numero('bon_voyage', $1) AS n`, [v.date])).rows[0].n;
     const cols = Object.keys(v);
     const id = (await c.query(`INSERT INTO voyages (${cols.join(', ')}, cree_par) VALUES (${cols.map((_, i) => '$' + (i + 1)).join(',')}, $${cols.length + 1}) RETURNING id`,
       [...Object.values(v), req.ctx.id])).rows[0].id;
+    await syncAchat(c, id, req.ctx);
     return { id, numero: v.numero };
   });
   res.status(201).json(masquer(req.ctx, (await q(`${VSEL} WHERE v.id = $1`, [r.id])).rows[0]));
@@ -381,12 +424,13 @@ voyagesRouter.post('/voyages/serie', need('voyages', 'creer'), wrap(async (req, 
   const n = Number(req.body?.nombre);
   if (!Number.isInteger(n) || n < 1 || n > 50) throw bad('Nombre de voyages invalide (1 à 50).');
   const ids = await tx(async (c) => {
-    const v = await lireVoyage(c, req.body || {}, req.ctx);
+    const [v] = sansQa(await lireVoyage(c, req.body || {}, req.ctx));
     const cols = Object.keys(v), out = [];
     for (let i = 0; i < n; i++) {
       const numero = (await c.query(`SELECT prochain_numero('bon_voyage', $1) AS n`, [v.date])).rows[0].n;
       out.push((await c.query(`INSERT INTO voyages (${cols.join(', ')}, numero, cree_par) VALUES (${cols.map((_, k) => '$' + (k + 1)).join(',')}, $${cols.length + 1}, $${cols.length + 2}) RETURNING id`,
         [...Object.values(v), numero, req.ctx.id])).rows[0].id);
+      await syncAchat(c, out.at(-1), req.ctx);
     }
     return out;
   });
@@ -400,8 +444,9 @@ voyagesRouter.put('/voyages/:id', need('voyages', 'modifier'), wrap(async (req, 
     if (!cur) throw notFound();
     if (cur.statut === 'facture' || cur.document_id) throw bad('Ce voyage est sur une facture : il ne se modifie plus (supprime la facture en brouillon ou fais un avoir).');
     if (cur.statut === 'annule') throw bad('Ce voyage est annulé.');
-    const v = await lireVoyage(c, req.body || {}, req.ctx, cur);
+    const [v] = sansQa(await lireVoyage(c, req.body || {}, req.ctx, cur));
     await c.query(`UPDATE voyages SET ${Object.keys(v).map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1`, [cur.id, ...Object.values(v)]);
+    await syncAchat(c, cur.id, req.ctx);
   });
   res.json(masquer(req.ctx, (await q(`${VSEL} WHERE v.id = $1`, [req.params.id])).rows[0]));
 }));
@@ -410,7 +455,10 @@ voyagesRouter.post('/voyages/:id/annuler', need('voyages', 'modifier'), wrap(asy
   const cur = (await q('SELECT numero, statut, document_id FROM voyages WHERE id = $1', [req.params.id])).rows[0];
   if (!cur) throw notFound();
   if (cur.document_id) throw bad('Ce voyage est sur une facture : retire-le d\'abord de la facture.');
-  await q(`UPDATE voyages SET statut = 'annule', notes = concat_ws(E'\\n', notes, $2::text) WHERE id = $1`, [req.params.id, str(req.body?.motif, 300) && 'Annulé : ' + str(req.body.motif, 300)]);
+  await tx(async (c) => {
+    await c.query(`UPDATE voyages SET statut = 'annule', notes = concat_ws(E'\\n', notes, $2::text) WHERE id = $1`, [req.params.id, str(req.body?.motif, 300) && 'Annulé : ' + str(req.body.motif, 300)]);
+    await syncAchat(c, req.params.id, req.ctx);   // l'achat payé (caisse ou fonds de route) disparaît avec le BL annulé
+  });
   await journaliser(req.ctx, { action: 'annulation', entite: 'voyage', entiteId: req.params.id, libelle: `BL ${cur.numero} annulé` });
   res.json({ ok: true });
 }));
@@ -519,10 +567,10 @@ voyagesRouter.get('/camions/:id/situation', lecture, wrap(async (req, res) => {
   if (couts) {
     const caisse = (await q(`SELECT e.sens, COALESCE(cc.libelle, 'Sans catégorie') AS categorie, sum(e.montant)::float AS montant, count(*)::int AS nb
       FROM caisse_ecritures e LEFT JOIN caisse_categories cc ON cc.id = e.categorie_id
-      WHERE (e.camion_id = $1 OR ($4::uuid IS NOT NULL AND e.engin_id = $4)) AND e.fonds_chauffeur_id IS NULL AND ${DANS('e.date_ecriture')} GROUP BY 1, 2 ORDER BY 3 DESC`, P)).rows;
+      WHERE (e.camion_id = $1 OR ($4::uuid IS NOT NULL AND e.engin_id = $4)) AND e.fonds_chauffeur_id IS NULL AND e.voyage_id IS NULL AND ${DANS('e.date_ecriture')} GROUP BY 1, 2 ORDER BY 3 DESC`, P)).rows;
     const fonds = (await q(`SELECT COALESCE(cc.libelle, 'Dépenses du chauffeur') AS categorie, sum(d.montant)::float AS montant, count(*)::int AS nb
       FROM fonds_chauffeur_depenses d LEFT JOIN caisse_categories cc ON cc.id = d.categorie_id
-      WHERE (d.camion_id = $1 OR ($4::uuid IS NOT NULL AND d.engin_id = $4)) AND d.paie_mois IS NULL AND ${DANS('d.date_depense')} GROUP BY 1 ORDER BY 2 DESC`, P)).rows;
+      WHERE (d.camion_id = $1 OR ($4::uuid IS NOT NULL AND d.engin_id = $4)) AND d.paie_mois IS NULL AND d.voyage_id IS NULL AND ${DANS('d.date_depense')} GROUP BY 1 ORDER BY 2 DESC`, P)).rows;
     const g = (await q(`SELECT COALESCE(sum(litres), 0)::float AS litres, COALESCE(sum(montant), 0)::float AS montant, count(*)::int AS nb FROM pleins_gasoil WHERE ${VEH} AND ${DANS('date')}`, P)).rows[0];
     const atelier = cam.engin_id ? Number((await q(`SELECT COALESCE(sum(l.quantite * COALESCE(l.cout_unitaire, 0)), 0) AS c FROM lignes_reparation l JOIN ordres_reparation o ON o.id = l.ordre_id
       WHERE $1::uuid IS NOT NULL AND o.engin_id = $4 AND o.pour = 'parc' AND o.statut <> 'annule' AND ${DANS('o.date_entree')}`, P)).rows[0].c) : 0;

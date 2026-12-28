@@ -1,6 +1,6 @@
 // Recalcule la quantité facturée, le montant et le coût carrière des voyages déjà saisis, avec les règles actuelles :
 //  - quantité : au m³ le volume livré, à la tonne le poids pesé, au voyage 1, à l'unité la quantité saisie ;
-//  - coût carrière : quantité achetée (volume / poids réels, sinon capacité du camion) × prix d'achat ACTUEL du matériau.
+//  - coût carrière (sauf montant payé saisi sur le BL) : quantité achetée (volume / poids réels, sinon capacité du camion) × prix d'achat ACTUEL du matériau.
 // Un voyage facturé garde sa quantité et son prix (la facture ne change pas) : seul son coût est recalculé.
 // Usage (dans le conteneur) :
 //   node scripts/recalculer-voyages.js                       aperçu de tous les voyages
@@ -13,7 +13,7 @@ const depuis = arg('depuis') || null, confirmer = process.argv.includes('--confi
 const r2 = (x) => Math.round(x * 100) / 100;
 const n = (x) => (x == null ? null : Number(x));
 
-const vs = (await pool.query(`SELECT v.id, v.numero, v.date, v.statut, v.document_id, v.mode, v.quantite, v.prix_unitaire, v.volume_m3, v.poids_t, v.cout_materiau,
+const vs = (await pool.query(`SELECT v.id, v.numero, v.date, v.statut, v.document_id, v.mode, v.quantite, v.prix_unitaire, v.volume_m3, v.poids_t, v.cout_materiau, v.cout_saisi,
     m.unite, m.prix_achat_m3, c.capacite_m3, c.capacite_t
   FROM voyages v JOIN materiaux m ON m.id = v.materiau_id LEFT JOIN camions c ON c.id = v.camion_id
   WHERE v.statut <> 'annule' AND ($1::date IS NULL OR v.date >= $1) ORDER BY v.date, v.numero`, [depuis])).rows;
@@ -28,7 +28,8 @@ for (const v of vs) {
   const qa = !['m3', 'tonne'].includes(v.unite) ? (v.mode === 'unite' ? q : 0)
     : v.unite === 'tonne' ? (n(v.poids_t) ?? (v.mode === 'tonne' ? q : n(v.capacite_t) ?? 0))
     : (n(v.volume_m3) ?? (v.mode === 'm3' ? q : n(v.capacite_m3) ?? 0));
-  const cout = r2(qa * Number(v.prix_achat_m3 || 0));
+  // Montant réellement payé à la carrière saisi sur le BL : on le garde
+  const cout = v.cout_saisi ? r2(Number(v.cout_materiau)) : r2(qa * Number(v.prix_achat_m3 || 0));
   if (r2(q) !== r2(Number(v.quantite)) || cout !== r2(Number(v.cout_materiau))) {
     changes.push({ id: v.id, numero: v.numero, date: v.date.toISOString?.().slice(0, 10) ?? v.date, facture,
       quantite: [Number(v.quantite), r2(q)], montant: [r2(Number(v.quantite) * Number(v.prix_unitaire)), r2(q * Number(v.prix_unitaire))], cout: [Number(v.cout_materiau), cout] });

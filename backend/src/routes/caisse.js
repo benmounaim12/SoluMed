@@ -34,7 +34,7 @@ caisseRouter.get('/caisse', need('caisse', 'voir'), wrap(async (req, res) => {
       SELECT e.*, to_char(e.date_ecriture, 'YYYY-MM-DD') AS date, c.libelle AS categorie,
         COALESCE(en.code || ' · ' || en.designation, ca.code || ' · ' || ca.immatriculation) AS vehicule,
         chf.nom AS chauffeur_nom, to_char(e.paie_mois, 'YYYY-MM') AS paie_mois_txt,
-        fo.nom AS fournisseur_nom, ma.libelle AS materiau_libelle, ma.unite AS materiau_unite, fch.nom AS fonds_chauffeur_nom,
+        fo.nom AS fournisseur_nom, ma.libelle AS materiau_libelle, ma.unite AS materiau_unite, fch.nom AS fonds_chauffeur_nom, (SELECT numero FROM voyages WHERE id = e.voyage_id) AS voyage_numero,
         uc.nom AS saisi_par, um.nom AS modifie_par_nom, uv.nom AS valide_par_nom,
         round($${params.length + 1} + sum(${SIGNE}) OVER (ORDER BY e.date_ecriture, e.cree_le, e.id), 2)::float AS solde
       FROM caisse_ecritures e LEFT JOIN caisse_categories c ON c.id = e.categorie_id
@@ -201,11 +201,11 @@ caisseRouter.get('/caisse/fonds-chauffeurs/:id', need('caisse', 'voir'), wrap(as
   const mouvements = (await q(`SELECT *, round(sum(CASE WHEN type = 'remise' THEN montant ELSE -montant END::numeric) OVER (ORDER BY date, cree_le, id), 2)::float AS en_main FROM (
       SELECT e.id, CASE WHEN e.sens = 'depense' THEN 'remise' ELSE 'retour' END AS type, to_char(e.date_ecriture, 'YYYY-MM-DD') AS date, e.libelle, e.montant::float, e.reference,
         NULL::text AS categorie, NULL::text AS fournisseur, NULL::text AS materiau, NULL::float AS quantite, NULL::text AS unite, NULL::text AS vehicule, e.remarque, e.cree_le, e.valide_le IS NOT NULL AS valide,
-        NULL::uuid AS categorie_id, NULL::uuid AS fournisseur_id, NULL::uuid AS materiau_id, NULL::uuid AS camion_id, NULL::uuid AS engin_id, u.nom AS saisi_par
+        NULL::uuid AS categorie_id, NULL::uuid AS fournisseur_id, NULL::uuid AS materiau_id, NULL::uuid AS camion_id, NULL::uuid AS engin_id, u.nom AS saisi_par, NULL::uuid AS voyage_id
       FROM caisse_ecritures e LEFT JOIN utilisateurs u ON u.id = e.cree_par WHERE e.fonds_chauffeur_id = $1
       UNION ALL
       SELECT d.id, 'depense', to_char(d.date_depense, 'YYYY-MM-DD'), d.libelle, d.montant::float, d.reference, cc.libelle, f.nom, m.libelle, d.quantite::float, m.unite,
-        COALESCE(en.code, ca.code), d.remarque, d.cree_le, FALSE, d.categorie_id, d.fournisseur_id, d.materiau_id, d.camion_id, d.engin_id, u.nom
+        COALESCE(en.code, ca.code), d.remarque, d.cree_le, FALSE, d.categorie_id, d.fournisseur_id, d.materiau_id, d.camion_id, d.engin_id, u.nom, d.voyage_id
       FROM fonds_chauffeur_depenses d LEFT JOIN caisse_categories cc ON cc.id = d.categorie_id LEFT JOIN fournisseurs f ON f.id = d.fournisseur_id
         LEFT JOIN materiaux m ON m.id = d.materiau_id LEFT JOIN camions ca ON ca.id = d.camion_id LEFT JOIN engins en ON en.id = d.engin_id LEFT JOIN utilisateurs u ON u.id = d.cree_par
       WHERE d.chauffeur_id = $1) x ORDER BY date, cree_le, id`, [c.id])).rows;
@@ -258,6 +258,7 @@ caisseRouter.post('/caisse/fonds-chauffeurs/:id/depenses', need('caisse', 'creer
 caisseRouter.put('/caisse/fonds-chauffeurs/depenses/:id', need('caisse', 'modifier'), wrap(async (req, res) => {
   if (!isUuid(req.params.id)) throw notFound();
   const avant = (await q('SELECT * FROM fonds_chauffeur_depenses WHERE id = $1', [req.params.id])).rows[0]; if (!avant) throw notFound();
+  if (avant.voyage_id) throw bad('Cet achat carrière vient d\'un BL de voyage : il se modifie depuis le BL.');
   const { v, ch, depasse } = await lireDepenseChauffeur({ camion_id: avant.camion_id, ...req.body }, avant.chauffeur_id, avant.id);
   await q(`UPDATE fonds_chauffeur_depenses SET ${CHAMPS_DEP.map((k, i) => `${k} = $${i + 2}`).join(', ')}, modifie_par = $${CHAMPS_DEP.length + 2}, modifie_le = now() WHERE id = $1`,
     [avant.id, ...CHAMPS_DEP.map((k) => v[k]), req.ctx.id]);
@@ -266,6 +267,7 @@ caisseRouter.put('/caisse/fonds-chauffeurs/depenses/:id', need('caisse', 'modifi
 }));
 caisseRouter.delete('/caisse/fonds-chauffeurs/depenses/:id', need('caisse', 'supprimer'), wrap(async (req, res) => {
   if (!isUuid(req.params.id)) throw notFound();
+  if ((await q('SELECT 1 FROM fonds_chauffeur_depenses WHERE id = $1 AND voyage_id IS NOT NULL', [req.params.id])).rowCount) throw bad('Cet achat carrière vient d\'un BL de voyage : annulez ou modifiez le BL.');
   const d = (await q('DELETE FROM fonds_chauffeur_depenses d USING chauffeurs ch WHERE d.id = $1 AND ch.id = d.chauffeur_id RETURNING d.*, ch.nom', [req.params.id])).rows[0];
   if (!d) throw notFound();
   await journaliser(req.ctx, { action: 'suppression', entite: 'caisse', entiteId: d.id, libelle: `Fonds chauffeur ${d.nom} : dépense supprimée — ${d.libelle}, ${dhs(d.montant)}` });
@@ -311,6 +313,7 @@ async function ecritureModifiable(id) {
   const e = (await q('SELECT * FROM caisse_ecritures WHERE id = $1', [id])).rows[0];
   if (!e) throw notFound();
   if (e.valide_le) throw bad('Cette opération est validée : retirez d\'abord la validation pour la modifier.');
+  if (e.voyage_id) throw bad('Cet achat carrière vient d\'un BL de voyage : il se modifie (ou se supprime) depuis le BL.');
   return e;
 }
 caisseRouter.put('/caisse/:id', need('caisse', 'modifier'), wrap(async (req, res) => {

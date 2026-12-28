@@ -551,3 +551,41 @@ test('voyage modifié : quantité, montant et coût carrière recalculés (pas c
   x = (await g.get('/api/voyages?camion=' + k.id)).body.voyages[0];
   assert.equal(Number(x.cout_materiau), 1050); assert.equal(Number(x.marge_ht), 15 * 120 - 1050);
 });
+
+test('voyage : achat à la carrière payé par le chauffeur (fonds de route) ou par la caisse, puis livraison', async () => {
+  const g = await login('gerant@exemple.ma');
+  const auj = new Date().toISOString().slice(0, 10);
+  const f = (await g.post('/api/fournisseurs', { nom: 'Carrière Achat' })).body;
+  const m = (await g.post('/api/materiaux', { code: 'TR-M', libelle: 'Transport mètres', unite: 'm3', prix_vente_m3: 75, carriere_id: f.id })).body;   // pas de prix d'achat
+  const cl = (await g.get('/api/clients')).body.find((c) => c.type !== 'comptoir');
+  const ch = (await g.post('/api/chauffeurs', { nom: 'Mhamed Achat', prime_voyage: 50 })).body;
+  const k = (await g.post('/api/camions', { code: 'CAM-A1', immatriculation: '88888-A-1', chauffeur_id: ch.id, capacite_m3: 25 })).body;
+  await g.post('/api/caisse', { date_ecriture: auj, sens: 'depense', montant: 2000, libelle: 'Fonds Mhamed', fonds_chauffeur_id: ch.id });
+  // Le chauffeur paie 900 à la carrière (bon 133657), livre 25 m³ à 75
+  const v = (await g.post('/api/voyages', { client_id: cl.id, materiau_id: m.id, camion_id: k.id, date: auj, mode: 'm3', volume_m3: 25, carriere_id: f.id, bon_carriere: '133657', achat_montant: 900, achat_paye_par: 'chauffeur' })).body;
+  let x = (await g.get('/api/voyages?camion=' + k.id)).body.voyages[0];
+  assert.equal(Number(x.montant_ht), 1875); assert.equal(Number(x.cout_materiau), 900); assert.equal(Number(x.marge_ht), 1875 - 900 - 50);
+  let fc = (await g.get('/api/caisse/fonds-chauffeurs/' + ch.id)).body;
+  assert.equal(fc.depense, 900); assert.equal(fc.en_main, 1100);
+  const dep = fc.mouvements.find((d) => d.voyage_id === v.id); assert.ok(dep.libelle.includes(v.numero)); assert.equal(dep.reference, '133657');
+  assert.equal((await g.del('/api/caisse/fonds-chauffeurs/depenses/' + dep.id)).status, 400, 'se modifie depuis le BL');
+  // Le volume change, le montant payé reste celui saisi
+  await g.put('/api/voyages/' + v.id, { ...x, volume_m3: 24 });
+  x = (await g.get('/api/voyages?camion=' + k.id)).body.voyages[0];
+  assert.equal(Number(x.cout_materiau), 900); assert.equal(Number(x.montant_ht), 1800);
+  // Finalement payé par la caisse : la dépense passe du chauffeur au registre de caisse
+  const avant = (await g.get('/api/caisse')).body.solde_actuel;
+  await g.put('/api/voyages/' + v.id, { ...x, achat_montant: 950, achat_paye_par: 'caisse' });
+  assert.equal((await g.get('/api/caisse/fonds-chauffeurs/' + ch.id)).body.en_main, 2000);
+  const caisse = (await g.get('/api/caisse')).body;
+  assert.equal(caisse.solde_actuel, avant - 950);
+  const ec = caisse.ecritures.find((e) => e.voyage_id === v.id);
+  assert.equal(ec.categorie, 'Achat carrière (tout-venant)'); assert.equal(ec.fournisseur_nom, 'Carrière Achat'); assert.equal(ec.voyage_numero, v.numero);
+  assert.equal((await g.del('/api/caisse/' + ec.id)).status, 400);
+  // La situation du camion ne compte l'achat qu'une fois
+  const s = (await g.get(`/api/camions/${k.id}/situation?du=${auj}&au=${auj}`)).body;
+  assert.equal(s.resume.charges, 950 + 50);
+  // BL annulé : l'achat payé disparaît de la caisse
+  await g.post(`/api/voyages/${v.id}/annuler`, {});
+  assert.equal((await g.get('/api/caisse')).body.solde_actuel, avant);
+});

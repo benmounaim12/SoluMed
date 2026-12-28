@@ -55,9 +55,15 @@ const chantiers = computed(() => [...new Set((data.value?.voyages || []).map((v)
 
 // ---- saisie d'un bon (ou d'une série de voyages identiques)
 const VIDE = () => ({ date: today(), heure: new Date().toTimeString().slice(0, 5), client_id: '', chantier: '', materiau_id: materiaux.value[0]?.id || '', camion_id: '', chauffeur_id: '',
-  carriere_id: '', mode: '', quantite: '', volume_m3: '', poids_t: '', prix_unitaire: '', bon_carriere: '', signe_par: '', notes: '', nombre: 1, statut: 'livre' });
+  carriere_id: '', mode: '', quantite: '', volume_m3: '', poids_t: '', prix_unitaire: '', bon_carriere: '', signe_par: '', notes: '', nombre: 1, statut: 'livre',
+  achat_montant: '', achat_paye_par: 'chauffeur' });
 const v = ref(null), propose = ref(null);
-const ouvrir = (x = null) => { v.value = x ? { ...x, nombre: 1 } : VIDE(); propose.value = null; if (!x) proposer(); };
+const ouvrir = (x = null) => {
+  v.value = x ? { ...x, nombre: 1, achat_montant: x.cout_saisi ? Number(x.cout_materiau) : '', achat_paye_par: x.achat_paye_par || '' } : VIDE();
+  propose.value = null; if (!x) proposer();
+};
+// Qui a payé la carrière pour ce voyage
+const PAYE_PAR = { chauffeur: '💼 Le chauffeur (fonds de route)', caisse: 'La caisse', credit: 'À crédit (facture carrière)', '': 'Non suivi' };
 async function proposer() {
   if (!v.value?.client_id || !v.value?.materiau_id) { propose.value = null; return; }
   propose.value = await api.get('/voyages/prix' + qs({ client: v.value.client_id, materiau: v.value.materiau_id, chantier: v.value.chantier, mode: v.value.mode })).catch(() => null);
@@ -93,11 +99,12 @@ const detailMarge = computed(() => {
   if (!['m3', 'tonne'].includes(m.unite)) { qa = md === 'unite' ? qteFacturee.value : 0; base = 'quantité livrée'; }
   else if (m.unite === 'tonne') { qa = n(x.poids_t) ?? (md === 'tonne' ? qteFacturee.value : n(cam?.capacite_t) ?? 0); base = n(x.poids_t) != null ? 'poids pesé' : md === 'tonne' ? 'quantité facturée' : 'capacité du camion'; }
   else { qa = n(x.volume_m3) ?? (md === 'm3' ? qteFacturee.value : n(cam?.capacite_m3) ?? 0); base = n(x.volume_m3) != null ? 'volume saisi' : md === 'm3' ? 'quantité facturée' : 'capacité du camion'; }
-  const pa = Number(m.prix_achat_m3 || 0), cout = Math.round(qa * pa * 100) / 100;
+  const pa = Number(m.prix_achat_m3 || 0), saisi = x.achat_montant !== '' && x.achat_montant != null;
+  const cout = saisi ? Number(x.achat_montant) : Math.round(qa * pa * 100) / 100;
   const ch = chauffeurs.value.find((c) => c.id === (x.chauffeur_id || cam?.chauffeur_id));
   const prime = cam?.sous_traitant ? 0 : Number(ch?.prime_voyage || 0), st = cam?.sous_traitant ? Number(cam.cout_voyage_st || 0) : 0;
   const ca = Math.round(qteFacturee.value * Number(x.prix_unitaire || 0) * 100) / 100;
-  return { qa, base, pa, cout, prime, st, ca, marge: Math.round((ca - cout - prime - st) * 100) / 100, sansPrix: !pa, unite: m.unite === 'tonne' ? 't' : m.unite === 'm3' ? 'm³' : uniteSaisie.value };
+  return { qa, base, pa, cout, saisi, prime, st, ca, marge: Math.round((ca - cout - prime - st) * 100) / 100, sansPrix: !pa && !saisi, unite: m.unite === 'tonne' ? 't' : m.unite === 'm3' ? 'm³' : uniteSaisie.value };
 });
 async function enregistrer() {
   // Les montants et coûts sont toujours recalculés par le serveur : on ne renvoie pas ceux de l'ancienne version du voyage
@@ -202,6 +209,12 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
         <div class="field-row"><label>Chauffeur</label><select v-model="v.chauffeur_id"><option value="">—</option><option v-for="c in chauffeurs" :key="c.id" :value="c.id">{{ c.nom }}</option></select></div>
         <div v-if="carrieres.length" class="field-row"><label>Carrière</label><select v-model="v.carriere_id"><option value="">Celle du matériau</option><option v-for="c in carrieres" :key="c.id" :value="c.id">{{ c.nom }}</option></select></div>
         <div class="field-row"><label>N° bon carrière</label><input v-model="v.bon_carriere" maxlength="60" placeholder="bon de chargement / pesée"></div>
+        <template v-if="couts">
+          <div class="field-row"><label>Payé à la carrière (Dhs)</label><input v-model="v.achat_montant" type="number" min="0" step="0.01" style="width:140px"
+            :placeholder="detailMarge && !detailMarge.saisi && detailMarge.cout ? 'estimé ' + fmt(detailMarge.cout) : 'montant du bon'"></div>
+          <div class="field-row"><label>Payé par</label>
+            <select v-model="v.achat_paye_par"><option v-for="(l, k) in PAYE_PAR" :key="k" :value="k" :disabled="k === 'chauffeur' && camionChoisi?.sous_traitant">{{ l }}</option></select></div>
+        </template>
       </div>
       <h3 style="font-size:14px;margin:12px 0 4px">Quantité et prix</h3>
       <div class="grid2">
@@ -218,10 +231,12 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
       <div style="text-align:right;margin-top:8px;font-size:15px">Total HT : <b class="mono">{{ fmt(montant) }} Dhs</b></div>
       <div v-if="detailMarge" class="info-box" style="margin-top:8px;font-size:12.5px">
         <b>Marge estimée par voyage : <span class="mono" :style="{ color: detailMarge.marge < 0 ? 'var(--red)' : 'var(--green)' }">{{ fmt(detailMarge.marge) }}</span></b> =
-        vente {{ fmt(detailMarge.ca) }} − carrière <span class="mono">{{ qte(detailMarge.qa) }} {{ detailMarge.unite }} × {{ fmt(detailMarge.pa) }} = {{ fmt(detailMarge.cout) }}</span> <span class="sub-note">({{ detailMarge.base }})</span>
+        vente {{ fmt(detailMarge.ca) }} − achat carrière
+        <span v-if="detailMarge.saisi" class="mono">{{ fmt(detailMarge.cout) }}</span><span v-if="detailMarge.saisi" class="sub-note"> (payé, saisi sur le BL)</span>
+        <template v-else><span class="mono">{{ qte(detailMarge.qa) }} {{ detailMarge.unite }} × {{ fmt(detailMarge.pa) }} = {{ fmt(detailMarge.cout) }}</span> <span class="sub-note">(estimé · {{ detailMarge.base }})</span></template>
         <template v-if="detailMarge.prime"> − prime chauffeur {{ fmt(detailMarge.prime) }}</template><template v-if="detailMarge.st"> − sous-traitance {{ fmt(detailMarge.st) }}</template>
-        <div v-if="detailMarge.sansPrix" style="color:var(--red)">Ce matériau n'a pas de prix d'achat : le coût carrière compte 0 (marge surestimée). Renseignez-le dans Flotte → Matériaux.</div>
-        <div v-else-if="detailMarge.base === 'capacité du camion'" class="sub-note">Sans volume ou poids saisi, le coût carrière suppose un camion plein : saisissez le volume (ou le poids) réel pour une marge juste.</div>
+        <div v-if="detailMarge.sansPrix" style="color:var(--red)">Indiquez le montant payé à la carrière : sans lui (ni prix d'achat du matériau), l'achat compte 0 et la marge est fausse.</div>
+        <div v-else-if="!detailMarge.saisi && detailMarge.base === 'capacité du camion'" class="sub-note">Sans volume ou poids saisi, le coût carrière suppose un camion plein : saisissez le volume (ou le poids) réel pour une marge juste.</div>
       </div>
       <datalist id="chantiers-voyage"><option v-for="c in chantiers" :key="c" :value="c" /></datalist>
     </Modal>

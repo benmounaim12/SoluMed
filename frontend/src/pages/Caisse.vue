@@ -238,6 +238,7 @@ onMounted(async () => {
           <td><b>{{ e.libelle }}</b><div>
             <span v-if="e.vehicule" class="chip fg">🚜 {{ e.vehicule }}</span>
             <span v-if="e.chauffeur_nom" class="chip fg">👷 Paie {{ e.chauffeur_nom }} · {{ e.paie_mois_txt }}</span>
+            <router-link v-if="e.voyage_id" class="chip fg" :to="{ path: '/voyages', query: { voyage: e.voyage_id } }" title="Achat carrière du BL : il se modifie depuis le BL">🚚 BL {{ e.voyage_numero }}</router-link>
             <span v-if="e.fonds_chauffeur_nom" class="chip fg" style="cursor:pointer" title="Voir les fonds de ce chauffeur" @click="ouvrirFiche(e.fonds_chauffeur_id)">💼 {{ e.sens === 'depense' ? 'Fonds remis à' : 'Reliquat rendu par' }} {{ e.fonds_chauffeur_nom }}</span>
             <span v-if="e.materiau_libelle" class="chip">⛰ {{ e.materiau_libelle }}<template v-if="e.quantite"> · {{ String(e.quantite).replace('.', ',') }} {{ UNITE_COURTE[e.materiau_unite] || 'm³' }}</template></span>
             <span v-if="e.categorie" class="chip">{{ e.categorie }}</span>
@@ -253,8 +254,8 @@ onMounted(async () => {
           <td class="no-print" style="white-space:nowrap">
             <template v-if="!e.valide_le">
               <button v-if="peutValider" class="btn amber small" @click="valider([e.id])">✓ Valider</button>
-              <button v-if="can('caisse', 'modifier')" class="link-btn" style="margin-left:6px" @click="modifier(e)">modifier</button>
-              <button v-if="can('caisse', 'supprimer')" class="link-btn" style="margin-left:6px;color:var(--red)" @click="supprimer(e)">supprimer</button></template>
+              <template v-if="!e.voyage_id"><button v-if="can('caisse', 'modifier')" class="link-btn" style="margin-left:6px" @click="modifier(e)">modifier</button>
+              <button v-if="can('caisse', 'supprimer')" class="link-btn" style="margin-left:6px;color:var(--red)" @click="supprimer(e)">supprimer</button></template></template>
             <button v-else-if="peutValider" class="link-btn" @click="devalider(e)">retirer la validation</button></td>
         </tr>
         <tr v-if="data && !lignes.length"><td :colspan="peutValider ? 8 : 7" class="empty-state">Aucune opération sur cette période.</td></tr>
@@ -324,7 +325,8 @@ onMounted(async () => {
             <td class="num mono">{{ m.type === 'remise' ? fmt(m.montant) : '' }}</td>
             <td class="num mono" style="color:var(--red)">{{ m.type !== 'remise' ? fmt(m.montant) : '' }}</td>
             <td class="num mono"><b :style="{ color: m.en_main < 0 ? 'var(--red)' : '' }">{{ fmt(m.en_main) }}</b></td>
-            <td style="white-space:nowrap"><template v-if="m.type === 'depense'">
+            <td style="white-space:nowrap"><router-link v-if="m.voyage_id" class="link-btn" :to="{ path: '/voyages', query: { voyage: m.voyage_id } }">voir le BL</router-link>
+              <template v-else-if="m.type === 'depense'">
               <button v-if="can('caisse', 'modifier')" type="button" class="link-btn" @click="modifierDep(m)">modifier</button>
               <button v-if="can('caisse', 'supprimer')" type="button" class="link-btn" style="margin-left:6px;color:var(--red)" @click="supprimerDep(m)">supprimer</button></template>
               <span v-else class="sub-note">au registre de caisse</span></td></tr>
