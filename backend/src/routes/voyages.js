@@ -121,16 +121,52 @@ voyagesRouter.get('/chauffeurs/paie', need('prix_achat', 'voir'), wrap(async (re
   const m = /^(\d{4})-(\d{2})$/.exec(String(req.query.mois || '')); if (!m) throw bad('Mois invalide.');
   const debut = `${m[1]}-${m[2]}-01`;
   const rows = (await q(`SELECT ch.id, ch.nom, ch.actif, ch.salaire_fixe, ch.prime_voyage, k.code AS camion_code, k.immatriculation AS camion_immat,
-      v.nb AS voyages, v.primes, p.verse, p.nb_versements
+      v.nb AS voyages, v.primes, p.verse, p.nb_versements, f.fonds_en_main
     FROM chauffeurs ch LEFT JOIN camions k ON k.chauffeur_id = ch.id
     CROSS JOIN LATERAL (SELECT count(*)::int AS nb, COALESCE(sum(prime_chauffeur), 0) AS primes FROM voyages
       WHERE chauffeur_id = ch.id AND statut IN ('livre', 'facture') AND date >= $1::date AND date < ($1::date + interval '1 month')) v
-    CROSS JOIN LATERAL (SELECT COALESCE(sum(montant), 0) AS verse, count(*)::int AS nb_versements FROM caisse_ecritures WHERE chauffeur_id = ch.id AND paie_mois = $1::date) p
-    WHERE ch.actif OR v.nb > 0 OR p.nb_versements > 0 ORDER BY ch.actif DESC, ch.nom`, [debut])).rows
+    CROSS JOIN LATERAL (SELECT COALESCE(sum(montant), 0) AS verse, count(*)::int AS nb_versements FROM (
+        SELECT montant FROM caisse_ecritures WHERE chauffeur_id = ch.id AND paie_mois = $1::date
+        UNION ALL SELECT montant FROM fonds_chauffeur_depenses WHERE chauffeur_id = ch.id AND paie_mois = $1::date) x) p
+    -- Fonds de route encore en main (remis − rendu − dépensé) : à retenir sur la paie, ou dû par la caisse s'il est négatif
+    CROSS JOIN LATERAL (SELECT round(
+        COALESCE((SELECT sum(CASE WHEN sens = 'depense' THEN montant ELSE -montant END) FROM caisse_ecritures WHERE fonds_chauffeur_id = ch.id), 0)
+      - COALESCE((SELECT sum(montant) FROM fonds_chauffeur_depenses WHERE chauffeur_id = ch.id), 0), 2)::float AS fonds_en_main) f
+    WHERE ch.actif OR v.nb > 0 OR p.nb_versements > 0 OR f.fonds_en_main <> 0 ORDER BY ch.actif DESC, ch.nom`, [debut])).rows
     .map((r) => { const du = round2(Number(r.salaire_fixe) + Number(r.primes)); return { ...r, du, reste: round2(du - Number(r.verse)) }; });
-  const versements = (await q(`SELECT e.id, e.chauffeur_id, to_char(e.date_ecriture, 'YYYY-MM-DD') AS date, e.libelle, e.montant, e.mode, e.valide_le
-    FROM caisse_ecritures e WHERE e.paie_mois = $1::date AND e.chauffeur_id IS NOT NULL ORDER BY e.date_ecriture, e.cree_le`, [debut])).rows;
+  const versements = (await q(`SELECT * FROM (
+      SELECT e.id, 'caisse' AS type, e.chauffeur_id, to_char(e.date_ecriture, 'YYYY-MM-DD') AS date, e.libelle, e.montant, e.mode, e.valide_le, e.cree_le
+      FROM caisse_ecritures e WHERE e.paie_mois = $1::date AND e.chauffeur_id IS NOT NULL
+      UNION ALL SELECT d.id, 'retenue', d.chauffeur_id, to_char(d.date_depense, 'YYYY-MM-DD'), d.libelle, d.montant, 'retenue', NULL, d.cree_le
+      FROM fonds_chauffeur_depenses d WHERE d.paie_mois = $1::date) x ORDER BY date, cree_le`, [debut])).rows;
   res.json({ mois: debut, chauffeurs: rows, versements });
+}));
+
+// Retenue du reliquat des fonds de route sur la paie : le chauffeur garde l'argent qu'il a en main, compté comme versé pour le mois
+// (au plus ce qu'il a en main et ce qui reste à lui payer)
+voyagesRouter.post('/chauffeurs/paie/retenue', need('prix_achat', 'voir'), need('caisse', 'creer'), wrap(async (req, res) => {
+  const b = req.body || {};
+  const m = /^(\d{4})-(\d{2})/.exec(String(b.mois || '')); if (!m) throw bad('Mois invalide.');
+  if (!isUuid(b.chauffeur_id)) throw bad('Chauffeur introuvable.');
+  const date = isDate(b.date) ? b.date : new Date().toISOString().slice(0, 10);
+  const mois = `${m[1]}-${m[2]}-01`;
+  const r = await tx(async (c) => {
+    const ch = (await c.query('SELECT id, nom FROM chauffeurs WHERE id = $1 FOR UPDATE', [b.chauffeur_id])).rows[0];
+    if (!ch) throw bad('Chauffeur introuvable.');
+    const enMain = Number((await c.query(`SELECT COALESCE((SELECT sum(CASE WHEN sens = 'depense' THEN montant ELSE -montant END) FROM caisse_ecritures WHERE fonds_chauffeur_id = $1), 0)
+      - COALESCE((SELECT sum(montant) FROM fonds_chauffeur_depenses WHERE chauffeur_id = $1), 0) AS m`, [ch.id])).rows[0].m);
+    if (!(enMain > 0)) throw bad(`${ch.nom} n'a pas de reliquat de fonds de route en main.`);
+    const montant = b.montant != null && b.montant !== '' ? money(b.montant) : round2(enMain);
+    if (!(montant > 0)) throw bad('Montant invalide.');
+    if (montant > enMain + 0.005) throw bad(`${ch.nom} n'a que ${String(round2(enMain)).replace('.', ',')} Dhs en main.`);
+    const cat = (await c.query(`SELECT id FROM caisse_categories WHERE sens = 'depense' AND lower(libelle) = lower('Salaires et avances chauffeurs')`)).rows[0]?.id || null;
+    const lib = `Reliquat de fonds de route retenu sur la paie de ${m[2]}/${m[1]}`;
+    const d = (await c.query(`INSERT INTO fonds_chauffeur_depenses (chauffeur_id, date_depense, libelle, montant, categorie_id, paie_mois, cree_par) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+      [ch.id, date, lib, montant, cat, mois, req.ctx.id])).rows[0];
+    return { id: d.id, montant, nom: ch.nom };
+  });
+  await journaliser(req.ctx, { action: 'creation', entite: 'chauffeurs', entiteId: b.chauffeur_id, libelle: `Paie ${m[2]}/${m[1]} de ${r.nom} : reliquat de fonds de route retenu (${String(r.montant).replace('.', ',')} Dhs)` });
+  res.status(201).json(r);
 }));
 
 // ---------------------------------------------------------------- Pièce d'identité du chauffeur (photo recto / verso)

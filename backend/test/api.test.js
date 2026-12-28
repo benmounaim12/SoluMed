@@ -457,3 +457,24 @@ test('caisse : fournisseur et matériau sur une dépense ; fonds de route d\'un 
   // Paie et fonds de route en même temps : refusé
   assert.equal((await g.post('/api/caisse', { date_ecriture: auj, sens: 'depense', montant: 10, libelle: 'X', chauffeur_id: ch.id, paie_mois: auj.slice(0, 7), fonds_chauffeur_id: ch.id })).status, 400);
 });
+
+test('paie des chauffeurs : reliquat des fonds de route retenu sur la paie, puis solde', async () => {
+  const g = await login('gerant@exemple.ma');
+  const auj = new Date().toISOString().slice(0, 10), mois = auj.slice(0, 7);
+  const ch = (await g.post('/api/chauffeurs', { nom: 'Saïd Paie', salaire_fixe: 3000 })).body;
+  await g.post('/api/caisse', { date_ecriture: auj, sens: 'depense', montant: 1000, libelle: 'Fonds Saïd', fonds_chauffeur_id: ch.id });
+  await g.post(`/api/caisse/fonds-chauffeurs/${ch.id}/depenses`, { date_depense: auj, montant: 600, libelle: 'Carrière' });
+  let p = (await g.get('/api/chauffeurs/paie?mois=' + mois)).body.chauffeurs.find((x) => x.id === ch.id);
+  assert.equal(p.fonds_en_main, 400); assert.equal(p.reste, 3000);
+  const r = await g.post('/api/chauffeurs/paie/retenue', { chauffeur_id: ch.id, mois, date: auj });
+  assert.equal(r.status, 201, JSON.stringify(r.body)); assert.equal(r.body.montant, 400);
+  p = (await g.get('/api/chauffeurs/paie?mois=' + mois)).body;
+  const pc = p.chauffeurs.find((x) => x.id === ch.id);
+  assert.equal(Number(pc.verse), 400); assert.equal(pc.reste, 2600); assert.equal(pc.fonds_en_main, 0);
+  assert.ok(p.versements.some((v) => v.chauffeur_id === ch.id && v.type === 'retenue'));
+  assert.equal((await g.get('/api/caisse/fonds-chauffeurs/' + ch.id)).body.en_main, 0);
+  assert.equal((await g.post('/api/chauffeurs/paie/retenue', { chauffeur_id: ch.id, mois })).status, 400, 'plus rien en main');
+  // Solde du mois au registre de caisse
+  assert.equal((await g.post('/api/caisse', { date_ecriture: auj, sens: 'depense', montant: 2600, libelle: 'Salaire Saïd', chauffeur_id: ch.id, paie_mois: mois })).status, 201);
+  assert.equal((await g.get('/api/chauffeurs/paie?mois=' + mois)).body.chauffeurs.find((x) => x.id === ch.id).reste, 0);
+});

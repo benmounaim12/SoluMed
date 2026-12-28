@@ -43,13 +43,33 @@ const MOIS_NOMS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juill
 const libMois = (m) => `${MOIS_NOMS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 const totPaie = computed(() => (paie.value?.chauffeurs || []).reduce((t, c) => ({ du: t.du + c.du, verse: t.verse + Number(c.verse), reste: t.reste + c.reste }), { du: 0, verse: 0, reste: 0 }));
 const versementsDe = (id) => (paie.value?.versements || []).filter((v) => v.chauffeur_id === id);
+// Reliquat des fonds de route retenu sur la paie : au plus ce qu'il a en main et ce qui reste à payer
+const retenuePossible = (c) => Math.max(0, Math.min(Number(c.fonds_en_main) || 0, c.reste));
 function verser(c, type) {
-  versement.value = { chauffeur: c, chauffeur_id: c.id, paie_mois: moisPaie.value, date_ecriture: today(), mode: 'especes', reference: '', remarque: '',
-    montant: type === 'solde' ? Math.max(0, c.reste) : '', libelle: `${type === 'solde' ? 'Salaire' : 'Avance'} ${libMois(moisPaie.value)} — ${c.nom}`, sens: 'depense' };
+  const ret = type === 'solde' ? retenuePossible(c) : 0;
+  versement.value = { chauffeur: c, type, chauffeur_id: c.id, paie_mois: moisPaie.value, date_ecriture: today(), mode: 'especes', reference: '', remarque: '',
+    retenir: ret > 0, retenue: ret, rembourser: type === 'solde' && c.fonds_en_main < 0,
+    montant: type === 'solde' ? Math.max(0, Math.round((c.reste - ret) * 100) / 100) : '', libelle: `${type === 'solde' ? 'Salaire' : 'Avance'} ${libMois(moisPaie.value)} — ${c.nom}`, sens: 'depense' };
 }
+// Case « déduire le reliquat » : le montant à verser suit
+watch(() => versement.value?.retenir, (on, avant) => {
+  const v = versement.value; if (!v || v.type !== 'solde' || avant === undefined) return;
+  v.montant = Math.max(0, Math.round((v.chauffeur.reste - (on ? v.retenue : 0)) * 100) / 100);
+});
 async function enregistrerVersement() {
-  const { chauffeur, ...corps } = versement.value; void chauffeur;
-  await api.post('/caisse', corps); notify('Versement enregistré au registre de caisse.'); await charger();
+  const { chauffeur, type, retenir, retenue, rembourser, ...corps } = versement.value; void type;
+  if (retenir && retenue > 0) await api.post('/chauffeurs/paie/retenue', { chauffeur_id: chauffeur.id, mois: corps.paie_mois, date: corps.date_ecriture, montant: retenue });
+  if (Number(corps.montant) > 0) await api.post('/caisse', corps);
+  // Ce que la caisse lui doit sur ses fonds de route (il a avancé de sa poche) : remboursé avec la paie
+  if (rembourser && chauffeur.fonds_en_main < 0) await api.post('/caisse', { sens: 'depense', date_ecriture: corps.date_ecriture, montant: -chauffeur.fonds_en_main, mode: corps.mode,
+    libelle: `Remboursement fonds de route — ${chauffeur.nom}`, fonds_chauffeur_id: chauffeur.id });
+  notify(retenir && retenue > 0 ? `Reliquat de ${fmt(retenue)} Dhs retenu${Number(corps.montant) > 0 ? ', versement enregistré au registre de caisse' : ''}.` : 'Versement enregistré au registre de caisse.');
+  await charger();
+}
+async function retenirReliquat(c) {
+  const m = retenuePossible(c);
+  if (!(await confirmDialog(`Retenir ${fmt(m)} Dhs de reliquat de fonds de route sur la paie de ${libMois(moisPaie.value)} de ${c.nom} ? Il garde cet argent, compté comme versé ; ses fonds de route sont soldés d'autant.`, 'Retenir'))) return;
+  try { await api.post('/chauffeurs/paie/retenue', { chauffeur_id: c.id, mois: moisPaie.value, montant: m }); notify('Reliquat retenu sur la paie.'); await charger(); } catch (x) { notify(x.message); }
 }
 onMounted(async () => {
   clients.value = (await api.get('/clients').catch(() => [])).filter((c) => c.type !== 'comptoir');
@@ -147,24 +167,27 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
     <template v-if="vue === 'paie'">
       <div class="card" style="padding:12px 14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <label class="sub-note">Mois de paie <input v-model="moisPaie" type="month"></label>
-        <span class="sub-note">Dû = salaire fixe + primes des voyages livrés ou facturés du mois. Versé = avances et salaire payés au registre de caisse pour ce mois.</span></div>
+        <span class="sub-note">Dû = salaire fixe + primes des voyages livrés ou facturés du mois. Versé = avances et salaire payés au registre de caisse pour ce mois, et reliquat de fonds de route retenu.</span></div>
       <div v-if="paie" class="kpi-row">
         <div class="kpi"><div class="label">Dû aux chauffeurs</div><div class="value mono">{{ fmt(totPaie.du) }}</div><div class="sub-note">{{ libMois(moisPaie) }}</div></div>
         <div class="kpi"><div class="label">Déjà versé</div><div class="value mono" style="color:var(--green)">{{ fmt(totPaie.verse) }}</div></div>
         <div class="kpi"><div class="label">Reste à payer</div><div class="value mono" :style="{ color: totPaie.reste > 0 ? 'var(--red)' : '' }">{{ fmt(totPaie.reste) }}</div></div>
       </div>
       <div v-if="paie" class="card"><div class="tablewrap"><table>
-        <thead><tr><th>Chauffeur</th><th>Camion</th><th class="num">Voyages</th><th class="num">Salaire fixe</th><th class="num">Primes</th><th class="num">Dû</th><th class="num">Versé</th><th class="num">Reste</th><th></th></tr></thead>
+        <thead><tr><th>Chauffeur</th><th>Camion</th><th class="num">Voyages</th><th class="num">Salaire fixe</th><th class="num">Primes</th><th class="num">Dû</th><th class="num">Versé</th><th class="num">Reste</th><th class="num">Fonds de route en main</th><th></th></tr></thead>
         <tbody>
           <tr v-for="c in paie.chauffeurs" :key="c.id" :style="c.actif ? '' : 'opacity:.6'">
-            <td><b>{{ c.nom }}</b><div v-for="v in versementsDe(c.id)" :key="v.id" class="sub-note">{{ fdate(v.date) }} · {{ v.libelle }} · <span class="mono">{{ fmt(v.montant) }}</span></div></td>
+            <td><b>{{ c.nom }}</b><div v-for="v in versementsDe(c.id)" :key="v.type + v.id" class="sub-note">{{ fdate(v.date) }} · {{ v.type === 'retenue' ? '💼 ' : '' }}{{ v.libelle }} · <span class="mono">{{ fmt(v.montant) }}</span></div></td>
             <td class="mono">{{ c.camion_code || '—' }}</td><td class="num">{{ c.voyages }}</td><td class="num mono">{{ fmt(c.salaire_fixe) }}</td><td class="num mono">{{ fmt(c.primes) }}</td>
             <td class="num mono"><b>{{ fmt(c.du) }}</b></td><td class="num mono" style="color:var(--green)">{{ fmt(c.verse) }}</td>
             <td class="num mono"><b :style="{ color: c.reste > 0 ? 'var(--red)' : c.reste < 0 ? 'var(--amber,#b45309)' : '' }">{{ fmt(c.reste) }}</b><div v-if="c.reste < 0" class="sub-note">trop versé</div></td>
+            <td class="num mono"><span :style="{ color: c.fonds_en_main < 0 ? 'var(--red)' : '' }">{{ c.fonds_en_main ? fmt(c.fonds_en_main) : '—' }}</span>
+              <div v-if="c.fonds_en_main < 0" class="sub-note" style="color:var(--red)">la caisse lui doit</div>
+              <button v-if="can('caisse', 'creer') && retenuePossible(c) > 0" class="link-btn" style="display:block;margin-left:auto" @click="retenirReliquat(c)">retenir sur la paie</button></td>
             <td style="white-space:nowrap"><template v-if="can('caisse', 'creer')">
               <button class="link-btn" @click="verser(c, 'avance')">avance</button>
               <button v-if="c.reste > 0" class="btn amber small" style="margin-left:6px" @click="verser(c, 'solde')">Payer le reste</button></template></td></tr>
-          <tr v-if="!paie.chauffeurs.length"><td colspan="9" class="empty-state">Aucun chauffeur sur ce mois.</td></tr>
+          <tr v-if="!paie.chauffeurs.length"><td colspan="10" class="empty-state">Aucun chauffeur sur ce mois.</td></tr>
         </tbody></table></div></div>
     </template>
 
@@ -265,9 +288,13 @@ const totalCarrieres = computed(() => (releve.value?.lignes || []).reduce((s, l)
       <div class="field-row"><label>Mois de paie</label><input v-model="versement.paie_mois" type="month" required></div>
       <div class="field-row"><label>Libellé</label><input v-model="versement.libelle" required maxlength="200"></div>
       <div class="field-row"><label>Date</label><input v-model="versement.date_ecriture" type="date" required></div>
-      <div class="field-row"><label>Montant (Dhs)</label><input v-model="versement.montant" type="number" min="0.01" step="0.01" required style="width:150px"></div>
+      <div class="field-row"><label>Montant (Dhs)</label><input v-model="versement.montant" type="number" :min="versement.retenir || versement.rembourser ? 0 : 0.01" step="0.01" required style="width:150px"></div>
       <div class="field-row"><label>Mode</label><select v-model="versement.mode"><option value="especes">Espèces</option><option value="virement">Virement</option><option value="cheque">Chèque</option></select></div>
       <div class="field-row"><label>Remarque</label><input v-model="versement.remarque" maxlength="500"></div>
+      <label v-if="versement.type === 'solde' && versement.retenue > 0" class="field-row" style="display:flex;gap:8px;align-items:center;cursor:pointer"><input v-model="versement.retenir" type="checkbox" style="width:auto">
+        <span>Déduire d'abord le reliquat de ses fonds de route : <b class="mono">{{ fmt(versement.retenue) }}</b> Dhs <span class="sub-note">(il le garde, compté comme versé)</span></span></label>
+      <label v-if="versement.type === 'solde' && versement.chauffeur.fonds_en_main < 0" class="field-row" style="display:flex;gap:8px;align-items:center;cursor:pointer"><input v-model="versement.rembourser" type="checkbox" style="width:auto">
+        <span>Lui rembourser aussi ce que la caisse lui doit sur ses fonds de route : <b class="mono">{{ fmt(-versement.chauffeur.fonds_en_main) }}</b> Dhs</span></label>
       <div class="sub-note" style="padding:6px 0">Reste à payer avant ce versement : <b>{{ fmt(versement.chauffeur.reste) }}</b>. La dépense est enregistrée au registre de caisse (catégorie « Salaires et avances chauffeurs »).</div>
     </Modal>
   </div>
