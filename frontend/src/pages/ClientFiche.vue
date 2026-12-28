@@ -62,6 +62,9 @@ const ONGLETS = computed(() => [
   reglements.value && ['reglements', `Règlements (${reglements.value.length})`],
   contrats.value && ['locations', `Locations d'engins (${contrats.value.length})`],
 ].filter(Boolean));
+// Bon de livraison (PDF) d'un voyage, avec ou sans les prix ; relevé des voyages de la période (PDF)
+const bon = (x, prix = false) => window.open(`/api/voyages/${x.id}/pdf${prix ? '?prix=1' : ''}`, '_blank');
+const releveVoyages = () => window.open('/api/voyages-recap/pdf' + qs({ client: client.value.id, du: du.value, au: au.value }), '_blank');
 const telLien = (t) => 'tel:' + String(t || '').replace(/[^\d+]/g, '');
 </script>
 
@@ -104,20 +107,23 @@ const telLien = (t) => 'tel:' + String(t || '').replace(/[^\d+]/g, '');
           <select v-model="periode" aria-label="Période"><option value="mois">Ce mois</option><option value="mois_prec">Mois dernier</option><option value="annee">Cette année</option>
             <option value="tout">Tous les voyages</option><option value="a_facturer">Livrés à facturer</option><option value="perso">Période choisie</option></select>
           <template v-if="periode !== 'a_facturer'"><label class="sub-note">Du <input v-model="du" type="date" @change="periode = 'perso'"></label><label class="sub-note">au <input v-model="au" type="date" @change="periode = 'perso'"></label></template>
-          <router-link class="link-btn" style="margin-left:auto" :to="{ path: '/voyages', query: { client: client.id } }">ouvrir dans Voyages →</router-link></div>
+          <button v-if="du && au && periode !== 'a_facturer' && lignesVoyages.length" type="button" class="btn ghost small" style="margin-left:auto" @click="releveVoyages">📄 Relevé des voyages (PDF)</button>
+          <router-link class="link-btn" :style="du && au && periode !== 'a_facturer' && lignesVoyages.length ? '' : 'margin-left:auto'" :to="{ path: '/voyages', query: { client: client.id } }">ouvrir dans Voyages →</router-link></div>
         <div class="card"><div class="tablewrap"><table>
-          <thead><tr><th>Bon</th><th>Date</th><th>Chantier</th><th>Matériau</th><th>Camion / chauffeur</th><th class="num">Quantité</th><th class="num">Total HT</th><th>Statut</th></tr></thead>
+          <thead><tr><th>Bon</th><th>Date</th><th>Chantier</th><th>Matériau</th><th>Camion / chauffeur</th><th class="num">Quantité</th><th class="num">Total HT</th><th>Statut</th><th class="no-print">Bon</th></tr></thead>
           <tbody>
-            <tr v-for="x in lignesVoyages" :key="x.id" :style="x.statut === 'annule' ? 'opacity:.5' : ''">
+            <tr v-for="x in lignesVoyages" :key="x.id" class="row-click" title="Ouvrir le bon de livraison" :style="x.statut === 'annule' ? 'opacity:.5' : ''" @click="bon(x)">
               <td class="mono"><b>{{ x.numero }}</b><div v-if="x.bon_carriere" class="sub-note">carrière n° {{ x.bon_carriere }}</div></td>
               <td>{{ fdate(x.date) }}</td><td>{{ x.chantier || '—' }}</td><td>{{ x.materiau_libelle }}</td>
               <td><span class="mono">{{ x.camion_immat || '—' }}</span><div class="sub-note">{{ x.chauffeur_nom || '' }}</div></td>
               <td class="num mono">{{ qte(x.quantite) }} {{ UNITE_VOYAGE[x.mode] }}</td>
               <td class="num mono"><b>{{ fmt(x.montant_ht) }}</b></td>
               <td><span class="pill" :class="pillVoyage[x.statut]">{{ STATUTS_VOYAGE[x.statut] }}</span>
-                <div v-if="x.document_id" class="sub-note"><router-link :to="'/ventes/' + x.document_id" class="mono">{{ x.facture_numero || 'facture brouillon' }}</router-link></div>
-                <div v-else-if="x.statut === 'livre'" class="sub-note">à facturer</div></td></tr>
-            <tr v-if="voyages && !lignesVoyages.length"><td colspan="8" class="empty-state">{{ periode === 'a_facturer' ? 'Aucun voyage livré en attente de facture.' : 'Aucun voyage pour ce client sur la période.' }}</td></tr>
+                <div v-if="x.document_id" class="sub-note"><router-link :to="'/ventes/' + x.document_id" class="mono" @click.stop>{{ x.facture_numero || 'facture brouillon' }}</router-link></div>
+                <div v-else-if="x.statut === 'livre'" class="sub-note">à facturer</div></td>
+              <td class="no-print" style="white-space:nowrap" @click.stop><button type="button" class="btn ghost small" @click="bon(x)">📄 Bon</button>
+                <button type="button" class="link-btn" style="margin-left:6px" title="Bon avec les prix" @click="bon(x, true)">avec prix</button></td></tr>
+            <tr v-if="voyages && !lignesVoyages.length"><td colspan="9" class="empty-state">{{ periode === 'a_facturer' ? 'Aucun voyage livré en attente de facture.' : 'Aucun voyage pour ce client sur la période.' }}</td></tr>
           </tbody></table></div></div>
       </template>
 
