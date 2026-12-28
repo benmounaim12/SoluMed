@@ -505,4 +505,13 @@ test('matériaux à d\'autres unités (sac) et situation d\'un camion (voyages, 
   assert.equal(s.resume.charges, 6500 + 50 + 1200 + 300);
   assert.equal(s.resume.resultat, 8000 - 8050);
   assert.equal(s.voyages.length, 1); assert.equal(s.par_client[0].nb, 1);
+  // Camion aussi au parc de location (engin relié) : locations et atelier comptés, sur toute la période comme sur un mois
+  const en = await g.post('/api/engins', { code: 'CAM-S1-P', designation: 'Camion benne', categorie: 'Camion benne', tarif_jour: 1500 });
+  assert.equal(en.status, 201, JSON.stringify(en.body));
+  await pool.query('UPDATE engins SET camion_id = $1 WHERE id = $2', [k.id, en.body.id]);
+  for (const qs of ['', `?du=${auj}&au=${auj}`]) {
+    const s2 = await g.get(`/api/camions/${k.id}/situation${qs}`);
+    assert.equal(s2.status, 200, JSON.stringify(s2.body));
+    assert.equal(s2.body.camion.engin_id, en.body.id); assert.ok(Array.isArray(s2.body.locations));
+  }
 });

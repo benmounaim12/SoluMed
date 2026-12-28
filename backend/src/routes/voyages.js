@@ -502,11 +502,11 @@ voyagesRouter.get('/camions/:id/situation', lecture, wrap(async (req, res) => {
     locations = (await q(`SELECT c.id, c.numero, c.statut, c.date_sortie, c.date_retour, c.date_retour_prevue, c.chantier, cl.nom AS client_nom,
         GREATEST(0, LEAST(COALESCE(c.date_retour, current_date), COALESCE($3::date, current_date)) - GREATEST(c.date_sortie, COALESCE($2::date, c.date_sortie)) + 1)::int AS jours
       FROM contrats_location c JOIN clients cl ON cl.id = c.client_id
-      WHERE c.engin_id = $4 AND c.statut IN ('en_cours', 'clos') AND ($3::date IS NULL OR c.date_sortie <= $3) AND ($2::date IS NULL OR COALESCE(c.date_retour, current_date) >= $2)
+      WHERE $1::uuid IS NOT NULL AND c.engin_id = $4 AND c.statut IN ('en_cours', 'clos') AND ($3::date IS NULL OR c.date_sortie <= $3) AND ($2::date IS NULL OR COALESCE(c.date_retour, current_date) >= $2)
       ORDER BY c.date_sortie DESC`, P)).rows;
     joursLoues = locations.reduce((t, c) => t + c.jours, 0);
     caLocation = Number((await q(`SELECT COALESCE(sum(CASE d.type WHEN 'facture' THEN d.total_ht ELSE -d.total_ht END), 0) AS ca FROM documents_vente d
-      WHERE d.statut = 'valide' AND d.activite = 'location' AND ${DANS('d.date')}
+      WHERE $1::uuid IS NOT NULL AND d.statut = 'valide' AND d.activite = 'location' AND ${DANS('d.date')}
         AND (d.id IN (SELECT cf.document_id FROM contrat_factures cf JOIN contrats_location c ON c.id = cf.contrat_id WHERE c.engin_id = $4)
           OR d.document_origine_id IN (SELECT cf.document_id FROM contrat_factures cf JOIN contrats_location c ON c.id = cf.contrat_id WHERE c.engin_id = $4))`, P)).rows[0].ca);
   }
@@ -521,7 +521,7 @@ voyagesRouter.get('/camions/:id/situation', lecture, wrap(async (req, res) => {
       WHERE (d.camion_id = $1 OR ($4::uuid IS NOT NULL AND d.engin_id = $4)) AND d.paie_mois IS NULL AND ${DANS('d.date_depense')} GROUP BY 1 ORDER BY 2 DESC`, P)).rows;
     const g = (await q(`SELECT COALESCE(sum(litres), 0)::float AS litres, COALESCE(sum(montant), 0)::float AS montant, count(*)::int AS nb FROM pleins_gasoil WHERE ${VEH} AND ${DANS('date')}`, P)).rows[0];
     const atelier = cam.engin_id ? Number((await q(`SELECT COALESCE(sum(l.quantite * COALESCE(l.cout_unitaire, 0)), 0) AS c FROM lignes_reparation l JOIN ordres_reparation o ON o.id = l.ordre_id
-      WHERE o.engin_id = $4 AND o.pour = 'parc' AND o.statut <> 'annule' AND ${DANS('o.date_entree')}`, P)).rows[0].c) : 0;
+      WHERE $1::uuid IS NOT NULL AND o.engin_id = $4 AND o.pour = 'parc' AND o.statut <> 'annule' AND ${DANS('o.date_entree')}`, P)).rows[0].c) : 0;
     const lignes = [
       ...(Number(rv.cout_materiau) ? [{ poste: 'Achat du matériau (voyages)', montant: round2(rv.cout_materiau) }] : []),
       ...(Number(rv.primes) ? [{ poste: 'Primes chauffeur (voyages)', montant: round2(rv.primes) }] : []),
