@@ -2,14 +2,14 @@
 import BoutonGps from '../components/BoutonGps.vue';
 // Voyages de tout-venant : saisie rapide des bons de livraison, journée et mois, facture mensuelle par client, marges.
 import { ref, reactive, computed, watch, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRouter, useRoute } from 'vue-router';
 import Modal from '../components/Modal.vue';
 import Icone from '../components/Icone.vue';
 import { api, qs } from '../api.js';
 import { can, notify, confirmDialog, refresh, state } from '../store.js';
 import { fmt, qte, fdate, today, downloadCSV, MODES_VOYAGE, UNITE_VOYAGE, STATUTS_VOYAGE, pillVoyage } from '../utils.js';
 
-const router = useRouter();
+const router = useRouter(), route = useRoute();
 const debutMois = () => today().slice(0, 8) + '01';
 const f = reactive({ du: today(), au: today(), client: '', camion: '', statut: '', q: '', a_facturer: false });
 const PERIODES = [['jour', 'Aujourd\'hui'], ['hier', 'Hier'], ['mois', 'Ce mois'], ['mois_prec', 'Mois dernier']];
@@ -35,6 +35,12 @@ onMounted(async () => {
   const [cl, m, ca, ch] = await Promise.all([api.get('/clients').catch(() => []), api.get('/materiaux'), api.get('/camions'), api.get('/chauffeurs')]);
   clients.value = cl.filter((c) => c.type !== 'comptoir'); materiaux.value = m; camions.value = ca; chauffeurs.value = ch;
   if (can('fournisseurs', 'voir')) carrieres.value = await api.get('/fournisseurs').catch(() => []);
+  // Depuis la fiche client : voyages de ce client (ce mois), ou nouveau voyage pour lui
+  if (route.query.client && clients.value.some((c) => c.id === route.query.client)) {
+    f.client = route.query.client; f.du = debutMois(); f.au = today();
+    if (route.query.nouveau && can('voyages', 'creer')) { ouvrir(); v.value.client_id = route.query.client; proposer(); }
+    router.replace({ query: {} });
+  }
   charger();
 });
 const chantiers = computed(() => [...new Set((data.value?.voyages || []).map((v) => v.chantier).filter(Boolean))]);

@@ -1,5 +1,6 @@
 <script setup>
-import { ref, reactive, watch } from 'vue';
+import { ref, reactive, watch, onMounted } from 'vue';
+import { useRouter, useRoute } from 'vue-router';
 import Modal from '../components/Modal.vue';
 import { api, qs } from '../api.js';
 import { can, refresh, notify, confirmDialog } from '../store.js';
@@ -12,6 +13,12 @@ watch(rq, (v) => { clearTimeout(t); t = setTimeout(() => { q.value = v; refresh(
 const { data: clients, error } = useData(() => api.get('/clients' + qs({ q: q.value })));
 
 const modal = ref(false);
+const router = useRouter(), route = useRoute();
+// Cliquer un client ouvre sa fiche (voyages, factures, règlements, locations) ; la fiche renvoie ici pour modifier
+const voirFiche = (x) => router.push('/clients/' + x.id);
+onMounted(async () => {
+  if (route.query.modifier) { const x = await api.get('/clients/' + route.query.modifier).catch(() => null); if (x) ouvrir(x); router.replace({ query: {} }); }
+});
 const vide = () => ({ id: null, type: 'professionnel', nom: '', ice: '', adresse: '', ville: '', telephone: '', email: '', remise_defaut: 0, plafond_credit: '', delai_paiement_j: 0, notes: '', actif: true });
 const c = reactive(vide());
 function ouvrir(x) { Object.assign(c, vide(), x ? { ...x, plafond_credit: x.plafond_credit ?? '' } : {}); modal.value = true; }
@@ -31,11 +38,13 @@ const exporter = () => downloadCSV('clients.csv', [['Code', 'Type', 'Nom', 'ICE'
     <div class="card" style="padding:12px 16px"><input v-model="rq" placeholder="Nom, code, téléphone ou ICE" style="width:100%;padding:9px 12px"></div>
     <div v-if="error" class="inline-error">{{ error }}</div>
     <div class="card"><div class="tablewrap"><table>
-      <thead><tr><th>Code</th><th>Nom</th><th>Type</th><th>Ville</th><th>Téléphone</th><th class="num">Remise</th><th class="num">Plafond</th><th class="num">Solde</th></tr></thead>
-      <tbody><tr v-for="x in clients || []" :key="x.id" class="row-click" :class="{ muted: !x.actif }" @click="ouvrir(x)">
+      <thead><tr><th>Code</th><th>Nom</th><th>Type</th><th>Ville</th><th>Téléphone</th><th class="num">Remise</th><th class="num">Plafond</th><th class="num">Solde</th><th></th></tr></thead>
+      <tbody><tr v-for="x in clients || []" :key="x.id" class="row-click" :class="{ muted: !x.actif }" @click="voirFiche(x)">
         <td class="mono">{{ x.code }}</td><td><b>{{ x.nom }}</b></td><td>{{ TYPES[x.type] }}</td><td>{{ x.ville }}</td><td>{{ x.telephone }}</td>
         <td class="num">{{ x.remise_defaut ? x.remise_defaut + ' %' : '' }}</td><td class="num mono">{{ x.plafond_credit != null ? fmt(x.plafond_credit) : '—' }}</td>
-        <td class="num mono" :style="{ color: x.plafond_credit != null && x.solde > x.plafond_credit ? 'var(--red)' : '' }">{{ fmt(x.solde) }}</td></tr></tbody>
+        <td class="num mono" :style="{ color: x.plafond_credit != null && x.solde > x.plafond_credit ? 'var(--red)' : '' }">{{ fmt(x.solde) }}</td>
+        <td style="white-space:nowrap" @click.stop><router-link class="btn ghost small" :to="'/clients/' + x.id">Fiche client</router-link>
+          <button v-if="can('clients', 'modifier')" type="button" class="link-btn" style="margin-left:8px" @click="ouvrir(x)">modifier</button></td></tr></tbody>
     </table></div></div>
 
     <Modal v-if="modal" wide :title="c.id ? `Client ${c.code}` : 'Nouveau client'" :on-submit="enregistrer" :hide-submit="!can('clients', c.id ? 'modifier' : 'creer')" @close="modal = false">
@@ -56,6 +65,7 @@ const exporter = () => downloadCSV('clients.csv', [['Code', 'Type', 'Nom', 'ICE'
       <div class="field-row"><label>Notes</label><input v-model="c.notes"></div>
       <div v-if="c.id && c.type !== 'comptoir'" class="field-row" style="border-bottom:none"><label>Actif</label><input type="checkbox" v-model="c.actif"></div>
       <div v-if="c.id" style="display:flex;gap:6px;margin-top:10px">
+        <router-link class="btn amber small" :to="'/clients/' + c.id">Fiche client</router-link>
         <router-link class="btn ghost small" :to="'/releve/client/' + c.id">Relevé de compte</router-link>
         <router-link v-if="can('ventes', 'voir')" class="btn ghost small" :to="{ path: '/ventes/nouveau', query: { type: 'devis', client: c.id } }">Nouveau devis</router-link>
       </div>
