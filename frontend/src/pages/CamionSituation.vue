@@ -86,15 +86,14 @@ const voirVoyage = (x) => router.push({ path: '/voyages', query: { voyage: x.id 
         <button v-for="[k, l] in ONGLETS" :key="k" type="button" class="bascule" :class="{ on: onglet === k }" @click="onglet = k">{{ l }}</button></div>
 
       <div v-if="onglet === 'voyages' && d.voyages" class="card"><div class="tablewrap"><table>
-        <thead><tr><th>BL</th><th>Date</th><th>Client / chantier</th><th>Matériau</th><th>Chauffeur</th><th class="num">Quantité</th><th class="num">Total HT</th><th v-if="d.voyages[0]?.marge_ht !== undefined" class="num">Marge HT</th><th>Statut</th></tr></thead>
+        <thead><tr><th>BL</th><th>Date</th><th>Client / chantier</th><th>Matériau</th><th>Chauffeur</th><th class="num">Quantité</th><th class="num">Total HT</th><th>Statut</th></tr></thead>
         <tbody>
           <tr v-for="x in d.voyages" :key="x.id" class="row-click" :style="x.statut === 'annule' ? 'opacity:.5' : ''" @click="voirVoyage(x)">
             <td class="mono"><b>{{ x.numero }}</b></td><td>{{ fdate(x.date) }}</td>
             <td><b>{{ x.client_nom }}</b><div class="sub-note">{{ x.chantier || '' }}</div></td><td>{{ x.materiau_libelle }}</td><td>{{ x.chauffeur_nom || '—' }}</td>
             <td class="num mono">{{ qte(x.quantite) }} {{ uniteVoyage(x) }}</td><td class="num mono"><b>{{ fmt(x.montant_ht) }}</b></td>
-            <td v-if="x.marge_ht !== undefined" class="num mono" :style="{ color: x.marge_ht < 0 ? 'var(--red)' : '' }">{{ fmt(x.marge_ht) }}</td>
             <td><span class="pill" :class="pillVoyage[x.statut]">{{ STATUTS_VOYAGE[x.statut] }}</span><div v-if="x.facture_numero" class="sub-note mono">{{ x.facture_numero }}</div></td></tr>
-          <tr v-if="!d.voyages.length"><td colspan="9" class="empty-state">Aucun voyage sur la période.</td></tr>
+          <tr v-if="!d.voyages.length"><td colspan="8" class="empty-state">Aucun voyage sur la période.</td></tr>
         </tbody></table></div></div>
 
       <div v-if="onglet === 'locations'" class="card"><div class="tablewrap"><table>

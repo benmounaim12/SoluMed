@@ -166,7 +166,7 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
     <div v-if="erreur" class="inline-error">{{ erreur }}</div>
 
     <div class="card"><div class="tablewrap"><table>
-      <thead><tr><th>BL</th><th>Date</th><th>Client / chantier</th><th>Matériau</th><th>Camion / chauffeur</th><th class="num">Quantité</th><th class="num">Total HT</th><th v-if="couts" class="num">Marge</th><th>Statut</th><th></th></tr></thead>
+      <thead><tr><th>BL</th><th>Date</th><th>Client / chantier</th><th>Matériau</th><th>Camion / chauffeur</th><th class="num">Quantité</th><th class="num">Total HT</th><th>Statut</th><th></th></tr></thead>
       <tbody>
         <tr v-for="x in data?.voyages || []" :key="x.id" :style="x.statut === 'annule' ? 'opacity:.5' : ''">
           <td class="mono"><b>{{ x.numero }}</b><div v-if="x.bon_carriere" class="sub-note">carrière n° {{ x.bon_carriere }}</div></td>
@@ -176,7 +176,6 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
           <td><span class="mono">{{ x.camion_immat || '—' }}</span><div class="sub-note">{{ x.chauffeur_nom || '' }}</div></td>
           <td class="num mono">{{ qte(x.quantite) }} {{ uniteVoyage(x) }}<div class="sub-note">{{ fmt(x.prix_unitaire) }} / {{ uniteVoyage(x) }}</div></td>
           <td class="num mono"><b>{{ fmt(x.montant_ht) }}</b></td>
-          <td v-if="couts" class="num mono" :style="{ color: x.marge_ht < 0 ? 'var(--red)' : '' }">{{ fmt(x.marge_ht) }}</td>
           <td><span class="pill" :class="pillVoyage[x.statut]">{{ STATUTS_VOYAGE[x.statut] }}</span>
             <div v-if="x.document_id" class="sub-note"><router-link :to="'/ventes/' + x.document_id" class="mono">{{ x.facture_numero || 'facture brouillon' }}</router-link></div></td>
           <td style="white-space:nowrap">
@@ -186,7 +185,7 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
               <button v-if="can('voyages', 'modifier')" class="link-btn" style="margin-left:6px" @click="annuler(x)">annuler</button></template>
           </td>
         </tr>
-        <tr v-if="data && !data.voyages.length"><td colspan="10" class="empty-state">Aucun voyage sur la période.</td></tr>
+        <tr v-if="data && !data.voyages.length"><td colspan="9" class="empty-state">Aucun voyage sur la période.</td></tr>
       </tbody>
     </table></div></div>
 
