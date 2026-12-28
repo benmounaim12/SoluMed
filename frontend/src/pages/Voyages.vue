@@ -41,6 +41,12 @@ onMounted(async () => {
     if (route.query.nouveau && can('voyages', 'creer')) { ouvrir(); v.value.client_id = route.query.client; proposer(); }
     router.replace({ query: {} });
   }
+  // Depuis la fiche client : modifier un voyage précis
+  if (route.query.voyage) {
+    const x = await api.get('/voyages/' + route.query.voyage).catch(() => null);
+    if (x) { f.du = f.au = x.date; if (!x.document_id && x.statut !== 'annule' && can('voyages', 'modifier')) ouvrir(x); }
+    router.replace({ query: {} });
+  }
   charger();
 });
 const chantiers = computed(() => [...new Set((data.value?.voyages || []).map((v) => v.chantier).filter(Boolean))]);
