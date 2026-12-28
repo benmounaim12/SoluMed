@@ -76,14 +76,33 @@ const nouveauMat = ref(false);
 let matAvant = '';
 watch(() => v.value?.materiau_id, (id, avant) => { if (id === '__nouveau') { matAvant = avant || ''; v.value.materiau_id = matAvant; nouveauMat.value = true; } });
 function materiauCree(m) { materiaux.value = [...materiaux.value, m].sort((a, b) => a.libelle.localeCompare(b.libelle, 'fr')); nouveauMat.value = false; if (v.value) v.value.materiau_id = m.id; }
+// Mêmes règles que le serveur : quantité facturée (volume au m³, poids à la tonne, sinon quantité saisie)
+const qteFacturee = computed(() => {
+  const x = v.value; if (!x) return 0; const md = modeEffectif.value, n = (y) => (y === '' || y == null ? null : Number(y));
+  return (md === 'm3' ? n(x.volume_m3) ?? n(x.quantite) ?? n(camionChoisi.value?.capacite_m3) : md === 'tonne' ? n(x.poids_t) ?? n(x.quantite) : md === 'voyage' ? n(x.quantite) ?? 1 : n(x.quantite)) || 0;
+});
 const montant = computed(() => {
   const x = v.value; if (!x) return 0;
-  const md = modeEffectif.value;
-  const q = Number(x.quantite || (md === 'voyage' ? 1 : md === 'm3' ? (x.volume_m3 || camionChoisi.value?.capacite_m3 || 0) : md === 'tonne' ? (x.poids_t || 0) : 0));
-  return Math.round(q * Number(x.prix_unitaire || 0) * 100) / 100 * (x.id ? 1 : Number(x.nombre || 1));
+  return Math.round(qteFacturee.value * Number(x.prix_unitaire || 0) * 100) / 100 * (x.id ? 1 : Number(x.nombre || 1));
+});
+// Détail de la marge d'un voyage (comptes qui voient les coûts) : coût carrière = quantité achetée × prix d'achat du matériau
+const detailMarge = computed(() => {
+  const x = v.value, m = matChoisi.value; if (!x || !m || !couts.value) return null;
+  const n = (y) => (y === '' || y == null ? null : Number(y)), md = modeEffectif.value, cam = camionChoisi.value;
+  let qa = 0, base = '';
+  if (!['m3', 'tonne'].includes(m.unite)) { qa = md === 'unite' ? qteFacturee.value : 0; base = 'quantité livrée'; }
+  else if (m.unite === 'tonne') { qa = n(x.poids_t) ?? (md === 'tonne' ? qteFacturee.value : n(cam?.capacite_t) ?? 0); base = n(x.poids_t) != null ? 'poids pesé' : md === 'tonne' ? 'quantité facturée' : 'capacité du camion'; }
+  else { qa = n(x.volume_m3) ?? (md === 'm3' ? qteFacturee.value : n(cam?.capacite_m3) ?? 0); base = n(x.volume_m3) != null ? 'volume saisi' : md === 'm3' ? 'quantité facturée' : 'capacité du camion'; }
+  const pa = Number(m.prix_achat_m3 || 0), cout = Math.round(qa * pa * 100) / 100;
+  const ch = chauffeurs.value.find((c) => c.id === (x.chauffeur_id || cam?.chauffeur_id));
+  const prime = cam?.sous_traitant ? 0 : Number(ch?.prime_voyage || 0), st = cam?.sous_traitant ? Number(cam.cout_voyage_st || 0) : 0;
+  const ca = Math.round(qteFacturee.value * Number(x.prix_unitaire || 0) * 100) / 100;
+  return { qa, base, pa, cout, prime, st, ca, marge: Math.round((ca - cout - prime - st) * 100) / 100, sansPrix: !pa, unite: m.unite === 'tonne' ? 't' : m.unite === 'm3' ? 'm³' : uniteSaisie.value };
 });
 async function enregistrer() {
-  const x = v.value;
+  // Les montants et coûts sont toujours recalculés par le serveur : on ne renvoie pas ceux de l'ancienne version du voyage
+  const { cout_materiau, prime_chauffeur, cout_transport_st, marge_ht, montant_ht, ...x } = v.value; void cout_materiau; void prime_chauffeur; void cout_transport_st; void marge_ht; void montant_ht;
+  if (!['unite', 'voyage'].includes(modeEffectif.value)) delete x.quantite;
   if (x.id) await api.put('/voyages/' + x.id, x);
   else if (Number(x.nombre) > 1) { await api.post('/voyages/serie', x); notify(`${x.nombre} voyages enregistrés.`); }
   else { const r = await api.post('/voyages', x); notify(`BL ${r.numero} enregistré.`); }
@@ -198,6 +217,13 @@ const exporter = () => downloadCSV(`voyages-${f.du}-${f.au}.csv`, [['Bon', 'Date
       </div>
       <div class="field-row"><label>Notes</label><input v-model="v.notes" maxlength="1000"></div>
       <div style="text-align:right;margin-top:8px;font-size:15px">Total HT : <b class="mono">{{ fmt(montant) }} Dhs</b></div>
+      <div v-if="detailMarge" class="info-box" style="margin-top:8px;font-size:12.5px">
+        <b>Marge estimée par voyage : <span class="mono" :style="{ color: detailMarge.marge < 0 ? 'var(--red)' : 'var(--green)' }">{{ fmt(detailMarge.marge) }}</span></b> =
+        vente {{ fmt(detailMarge.ca) }} − carrière <span class="mono">{{ qte(detailMarge.qa) }} {{ detailMarge.unite }} × {{ fmt(detailMarge.pa) }} = {{ fmt(detailMarge.cout) }}</span> <span class="sub-note">({{ detailMarge.base }})</span>
+        <template v-if="detailMarge.prime"> − prime chauffeur {{ fmt(detailMarge.prime) }}</template><template v-if="detailMarge.st"> − sous-traitance {{ fmt(detailMarge.st) }}</template>
+        <div v-if="detailMarge.sansPrix" style="color:var(--red)">Ce matériau n'a pas de prix d'achat : le coût carrière compte 0 (marge surestimée). Renseignez-le dans Flotte → Matériaux.</div>
+        <div v-else-if="detailMarge.base === 'capacité du camion'" class="sub-note">Sans volume ou poids saisi, le coût carrière suppose un camion plein : saisissez le volume (ou le poids) réel pour une marge juste.</div>
+      </div>
       <datalist id="chantiers-voyage"><option v-for="c in chantiers" :key="c" :value="c" /></datalist>
     </Modal>
 

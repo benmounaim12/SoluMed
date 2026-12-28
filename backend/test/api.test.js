@@ -531,3 +531,23 @@ test('fiche fournisseur : chargements à la carrière, dépenses en caisse et pa
   assert.equal(r.body.resume.paye_comptant, 500); assert.equal(r.body.materiaux[0].libelle, 'Gravette fiche');
   assert.equal((await g.get(`/api/fournisseurs/${f.id}/fiche`)).status, 200, 'sans période');
 });
+
+test('voyage modifié : quantité, montant et coût carrière recalculés (pas ceux de l\'ancienne version)', async () => {
+  const g = await login('gerant@exemple.ma');
+  const auj = new Date().toISOString().slice(0, 10);
+  const m = (await g.post('/api/materiaux', { code: 'SB-M', libelle: 'Sable marge', unite: 'm3', prix_vente_m3: 100, prix_achat_m3: 40 })).body;
+  const cl = (await g.get('/api/clients')).body.find((c) => c.type !== 'comptoir');
+  const k = (await g.post('/api/camions', { code: 'CAM-M1', immatriculation: '77777-A-1', capacite_m3: 20 })).body;
+  const v = (await g.post('/api/voyages', { client_id: cl.id, materiau_id: m.id, camion_id: k.id, date: auj, mode: 'm3', volume_m3: 20 })).body;
+  let x = (await g.get('/api/voyages?camion=' + k.id)).body.voyages[0];
+  assert.equal(Number(x.montant_ht), 2000); assert.equal(Number(x.cout_materiau), 800); assert.equal(Number(x.marge_ht), 1200);
+  // Le formulaire renvoie tout le voyage (ancienne quantité, ancien coût) avec un volume corrigé à 15 m³
+  assert.equal((await g.put('/api/voyages/' + v.id, { ...x, volume_m3: 15 })).status, 200);
+  x = (await g.get('/api/voyages?camion=' + k.id)).body.voyages[0];
+  assert.equal(Number(x.quantite), 15); assert.equal(Number(x.montant_ht), 1500); assert.equal(Number(x.cout_materiau), 600); assert.equal(Number(x.marge_ht), 900);
+  // Changement de matériau : le coût suit le nouveau prix d'achat
+  const m2 = (await g.post('/api/materiaux', { code: 'GR-M', libelle: 'Gravier marge', unite: 'm3', prix_vente_m3: 120, prix_achat_m3: 70 })).body;
+  await g.put('/api/voyages/' + v.id, { ...x, materiau_id: m2.id, prix_unitaire: 120 });
+  x = (await g.get('/api/voyages?camion=' + k.id)).body.voyages[0];
+  assert.equal(Number(x.cout_materiau), 1050); assert.equal(Number(x.marge_ht), 15 * 120 - 1050);
+});

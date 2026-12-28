@@ -338,8 +338,11 @@ async function lireVoyage(c, b, ctx, cur = null) {
   const propose = await prixPropose((s, p) => c.query(s, p), { client_id: client.id, materiau_id: mat.id, chantier, mode });
   const modeF = mode || propose.mode;
   const volume = num(b.volume_m3, 'Volume'), poids = num(b.poids_t, 'Poids');
-  let quantite = num(b.quantite, 'Quantité');
-  if (quantite == null) quantite = modeF === 'voyage' ? 1 : modeF === 'm3' ? (volume ?? (camion?.capacite_m3 ? Number(camion.capacite_m3) : null)) : modeF === 'tonne' ? poids : null;
+  // Quantité facturée : au m³ le volume livré, à la tonne le poids pesé (ils priment sur une ancienne quantité renvoyée à la modification),
+  // sinon la quantité saisie ; au m³ sans volume, la capacité du camion
+  const qSaisie = num(b.quantite, 'Quantité');
+  const quantite = modeF === 'm3' ? (volume ?? qSaisie ?? (camion?.capacite_m3 ? Number(camion.capacite_m3) : null))
+    : modeF === 'tonne' ? (poids ?? qSaisie) : modeF === 'voyage' ? (qSaisie ?? 1) : qSaisie;
   if (!(quantite > 0)) throw bad(modeF === 'tonne' ? 'Indique le poids livré (bon de pesée).' : modeF === 'm3' ? 'Indique le volume livré (m³).' : modeF === 'unite' ? 'Indique la quantité livrée.' : 'Quantité invalide.');
   const prix = num(b.prix_unitaire, 'Prix', { vide: propose.mode === modeF ? propose.prix : null });
   if (prix == null) throw bad(`Aucun prix ${modeF === 'voyage' ? 'au voyage' : modeF === 'm3' ? 'au m³' : modeF === 'tonne' ? 'à la tonne' : 'à l\'unité'} pour ce client : indique le prix.`);
@@ -348,7 +351,8 @@ async function lireVoyage(c, b, ctx, cur = null) {
     : (volume ?? (modeF === 'm3' ? quantite : camion?.capacite_m3 ? Number(camion.capacite_m3) : 0));
   const volumeF = volume ?? (mat.unite === 'm3' && qteAchat > 0 ? round2(qteAchat) : null);
   const poidsF = poids ?? (mat.unite === 'tonne' && qteAchat > 0 ? round2(qteAchat) : null);
-  const coutMat = voitCouts(ctx) && b.cout_materiau !== undefined && b.cout_materiau !== '' ? money(b.cout_materiau) : round2(qteAchat * Number(mat.prix_achat_m3 || 0));
+  // Coût du matériau recalculé à chaque enregistrement (quantité achetée × prix d'achat) ; un coût forcé n'est pris que s'il est demandé expressément
+  const coutMat = voitCouts(ctx) && b.cout_materiau_force === true && b.cout_materiau !== undefined && b.cout_materiau !== '' ? money(b.cout_materiau) : round2(qteAchat * Number(mat.prix_achat_m3 || 0));
   const statut = ['prevu', 'livre'].includes(b.statut) ? b.statut : (cur?.statut === 'prevu' ? 'prevu' : 'livre');
   return {
     date: isDate(b.date) ? b.date : aujourdhui(), heure: /^\d{1,2}:\d{2}/.test(b.heure || '') ? b.heure : null, statut,
