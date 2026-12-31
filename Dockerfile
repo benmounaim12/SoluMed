@@ -5,6 +5,8 @@ COPY frontend/package*.json ./
 RUN npm ci --include=dev
 COPY frontend ./
 ARG BUILD_SCRIPT=build
+ARG MARQUE=solumed
+ENV VITE_MARQUE=${MARQUE}
 RUN npm run ${BUILD_SCRIPT}  # écrit dans /app/backend/public
 
 FROM node:22-alpine

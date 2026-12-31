@@ -11,6 +11,8 @@ export async function bootstrap(log = console.log) {
     log('Données de démonstration chargées.');
     return;
   }
+  // Base vierge : nom et ville de la société pour une nouvelle installation (modifiables ensuite dans les paramètres)
+  if (process.env.SOCIETE_NOM) await q(`UPDATE parametres_societe SET raison_sociale = $1, ville = COALESCE($2, ville) WHERE id = 1 AND raison_sociale IN ('JAYA Machines', 'Ma société', 'Solution Med')`, [process.env.SOCIETE_NOM, process.env.SOCIETE_VILLE || null]);
   const { ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_NOM } = process.env;
   if (ADMIN_EMAIL && ADMIN_PASSWORD) {
     const { createAdmin } = await import('../scripts/create-admin.js');

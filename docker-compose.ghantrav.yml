@@ -1,0 +1,51 @@
+# Ghandouri Trav (ghantrav.jalili.ma) — même application que Solution Med, avec sa propre base (vierge au départ) et son logo.
+# Projet Docker séparé (« name: ghantrav ») : ses conteneurs et son volume ne touchent pas à Solution Med.
+# Usage, dans ~/ghantrav (clone du dépôt SoluMed) :
+#   cp deploy/env.ghantrav.example .env.ghantrav   (puis remplir avec nano)
+#   docker compose -f docker-compose.ghantrav.yml --env-file .env.ghantrav up -d --build
+name: ghantrav
+services:
+  ghantrav-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gestion
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?à définir dans .env.ghantrav}
+      POSTGRES_DB: gestion
+    volumes:
+      - donnees:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gestion"]
+      interval: 5s
+      retries: 10
+  ghantrav:
+    build:
+      context: .
+      args:
+        MARQUE: ghantrav
+    restart: unless-stopped
+    depends_on:
+      ghantrav-db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      TRUST_PROXY: "1"
+      MARQUE: ghantrav
+      DATABASE_URL: postgres://gestion:${POSTGRES_PASSWORD}@ghantrav-db:5432/gestion
+      JWT_SECRET: ${JWT_SECRET:?à définir dans .env.ghantrav}
+      GROUPE_TOKEN: ${GROUPE_TOKEN:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?à définir dans .env.ghantrav}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?à définir dans .env.ghantrav}
+      ADMIN_NOM: ${ADMIN_NOM:-Gérant}
+      SOCIETE_NOM: ${SOCIETE_NOM:-Ghandouri Trav SARL}
+      SOCIETE_VILLE: ${SOCIETE_VILLE:-Tanger}
+      SEED_DEMO: "false"
+    networks:
+      - default
+      - web
+networks:
+  web:
+    name: ${WEB_NETWORK:-jalili_web}
+    external: true
+volumes:
+  donnees:

@@ -9,6 +9,7 @@ import DialogHost from './components/DialogHost.vue';
 import IdleGuard from './components/IdleGuard.vue';
 import PasswordModal from './components/PasswordModal.vue';
 import BrandMark from './components/BrandMark.vue';
+import { brand } from './brand.js';
 import Icone from './components/Icone.vue';
 
 const router = useRouter(), route = useRoute();
@@ -61,14 +62,14 @@ function closeMenus(e) { if (!e.target.closest('.user-select-wrap')) userMenu.va
   <div v-else class="shell" @click="closeMenus">
     <IdleGuard />
     <div class="strip no-print">
-      <span><span class="strip-dot"></span>{{ state.me.societe?.raison_sociale || 'Solution Med' }} · {{ state.me.societe?.ville || 'Fès' }} · {{ dateLabel }}</span>
+      <span><span class="strip-dot"></span>{{ state.me.societe?.raison_sociale || brand.nom }} · {{ state.me.societe?.ville || brand.ville }} · {{ dateLabel }}</span>
       <button class="strip-out" @click="logout"><Icone nom="deconnexion" :taille="14" /> Se déconnecter</button>
     </div>
 
     <header class="hdr no-print">
       <router-link to="/accueil" class="hdr-brand" aria-label="Accueil">
         <BrandMark :height="44" />
-        <span class="hdr-name">{{ (state.me.societe?.raison_sociale || 'Solution Med').toUpperCase() }}<small>Engins BTP · Tout-venant</small></span>
+        <span class="hdr-name">{{ (state.me.societe?.raison_sociale || brand.nom).toUpperCase() }}<small>{{ brand.sous }}</small></span>
       </router-link>
       <form v-if="can('articles', 'voir')" class="hdr-search" role="search" @submit.prevent="chercher">
         <Icone nom="recherche" :taille="20" />

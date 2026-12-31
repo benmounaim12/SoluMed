@@ -1,6 +1,6 @@
 // PDF des documents de vente et d'achat (pdfmake, polices Roboto embarquées : aucun navigateur côté serveur).
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { q } from './db.js';
 import { LIBELLE_TYPE, montantEnLettres } from './documents.js';
 
@@ -24,13 +24,16 @@ function enPdf(def) {
   });
 }
 
-// Monogramme « SM » du logo Solution Med
-const logo = { image: 'data:image/png;base64,' + readFileSync(new URL('./logo-pdf.png', import.meta.url)).toString('base64'), width: 52 };
+// Logo de la société (MARQUE=ghantrav → backend/marques/ghantrav/logo-pdf.png ; sinon monogramme Solution Med)
+const fichierLogo = process.env.MARQUE && /^[a-z0-9-]+$/.test(process.env.MARQUE) && existsSync(new URL(`../marques/${process.env.MARQUE}/logo-pdf.png`, import.meta.url))
+  ? new URL(`../marques/${process.env.MARQUE}/logo-pdf.png`, import.meta.url) : new URL('./logo-pdf.png', import.meta.url);
+const logoLarge = fichierLogo.pathname.includes('/marques/');
+const logo = { image: 'data:image/png;base64,' + readFileSync(fichierLogo).toString('base64'), width: logoLarge ? 150 : 52 };
 
 function entete(soc, titre, numero, infos) {
   return [
     { columns: [
-      { width: 76, ...logo },
+      { width: logoLarge ? 160 : 76, ...logo },
       { width: '*', stack: [
         { text: soc.raison_sociale.toUpperCase(), bold: true, fontSize: 14 },
         { text: [soc.adresse, soc.ville].filter(Boolean).join(' · '), color: ACIER },

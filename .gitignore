@@ -3,3 +3,5 @@ backend/public/
 .env
 *.log
 .neon
+.env.*
+!.env.example

@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { api } from '../api.js';
 import { state, can } from '../store.js';
 import { useData } from '../composables.js';
+import { brand } from '../brand.js';
 import { fmt, fdate, qte, TYPES_VENTE, UNITE_VOYAGE, uniteVoyage, STATUTS_ENGIN, pillEngin } from '../utils.js';
 import Icone from '../components/Icone.vue';
 
@@ -34,7 +35,7 @@ const salut = heure < 18 ? 'Bonjour' : 'Bonsoir';
       <div class="hero-top">
         <div>
           <div class="hero-kicker">{{ salut }} {{ prenom }}</div>
-          <h1 class="hero-titre">{{ state.me.societe?.raison_sociale || 'Solution Med' }}</h1>
+          <h1 class="hero-titre">{{ state.me.societe?.raison_sociale || brand.nom }}</h1>
           <div class="hero-chips"><span class="hero-chip">{{ state.me.role.libelle }}</span></div>
         </div>
         <router-link v-if="can('voyages', 'creer')" to="/voyages" class="hero-cta"><Icone nom="voyages" :taille="22" /> Saisir les voyages</router-link>
